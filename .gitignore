@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# TanStack Router generated route tree
+**/routeTree.gen.ts
+
+# Test / coverage
+coverage/
+.vitest/
+test-results/
+playwright-report/
+playwright/.cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Local data
+*.sqlite
+*.sqlite3
+/data/
+.langgraph_api/
+
+# Coding agents
+.claude/
+CLAUDE.md

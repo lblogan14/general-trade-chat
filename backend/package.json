@@ -1,0 +1,43 @@
+{
+  "name": "@gtas/backend",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent swarm orchestration (LangGraph.js), API (Hono), and cron entrypoint.",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "swarm:run": "tsx src/scheduler/run-once.ts",
+    "db:migrate": "tsx src/persistence/migrate.ts",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@gtas/shared": "workspace:*",
+    "@hono/node-server": "^1.13.7",
+    "@langchain/core": "^1.1.0",
+    "@langchain/google-genai": "^1.0.0",
+    "@langchain/langgraph": "^1.3.0",
+    "@langchain/langgraph-checkpoint-postgres": "^1.0.0",
+    "drizzle-orm": "^0.38.3",
+    "hono": "^4.12.0",
+    "langchain": "^1.4.0",
+    "node-cron": "^3.0.3",
+    "pg": "^8.13.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/node-cron": "^3.0.11",
+    "@types/pg": "^8.11.10",
+    "drizzle-kit": "^0.30.1",
+    "tsup": "^8.3.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}
