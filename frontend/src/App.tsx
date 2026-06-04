@@ -1,4 +1,5 @@
-import { DISCLAIMER, type UserAction, type UserDecision } from "@gtas/shared";
+import { DISCLAIMER, defaultScope, type UserAction, type UserDecision } from "@gtas/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Sidebar } from "./components/layout/Sidebar";
 import { TopBar } from "./components/layout/TopBar";
@@ -14,6 +15,7 @@ import { TodayRecommendation } from "./components/sections/TodayRecommendation";
 import { UserDecisions } from "./components/sections/UserDecisions";
 import { Tour } from "./components/Tour";
 import { DashboardSkeleton } from "./components/ui/Skeleton";
+import { api } from "./lib/api";
 import { useDashboard } from "./lib/useDashboard";
 import { useHashView } from "./lib/useHashView";
 
@@ -31,6 +33,22 @@ export function App() {
     }
   });
   const { data, isLoading, isFetching } = useDashboard(seed);
+  const queryClient = useQueryClient();
+  // Reflects whether the backend is reachable and in which mode (live vs stub).
+  const healthQuery = useQuery({
+    queryKey: ["health"],
+    queryFn: api.health,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+
+  // "Run swarm now" triggers a real backend run (live Gemini). When the backend
+  // is unreachable, fall back to reshuffling the local demo data.
+  const runMutation = useMutation({
+    mutationFn: () => api.triggerRun({ scope: defaultScope }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+    onError: () => setSeed((s) => s + 1),
+  });
 
   function closeTour() {
     setTourOpen(false);
@@ -145,9 +163,9 @@ export function App() {
             }
           }
           generatedAt={data?.generatedAt ?? new Date().toISOString()}
-          agentMode="stub"
-          isRunning={isFetching}
-          onRun={() => setSeed((s) => s + 1)}
+          agentMode={healthQuery.data?.agentMode ?? "stub"}
+          isRunning={runMutation.isPending || isFetching}
+          onRun={() => runMutation.mutate()}
           onStartTour={() => setTourOpen(true)}
           onOpenLearn={() => navigate("learn")}
         />

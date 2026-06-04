@@ -2,11 +2,10 @@ interface Props {
   data: number[];
   color?: string;
   height?: number;
-  fill?: boolean;
 }
 
 /** Tiny inline trend line for KPI cards. */
-export function Sparkline({ data, color = "#6366f1", height = 36, fill = true }: Props) {
+export function Sparkline({ data, color = "#6366f1", height = 36 }: Props) {
   if (data.length < 2) return null;
   const w = 100;
   const h = height;
@@ -30,7 +29,7 @@ export function Sparkline({ data, color = "#6366f1", height = 36, fill = true }:
           <stop offset="100%" stopColor={color} stopOpacity="0" />
         </linearGradient>
       </defs>
-      {fill && <path d={area} fill={`url(#${id})`} />}
+      <path d={area} fill={`url(#${id})`} />
       <path
         d={line}
         fill="none"

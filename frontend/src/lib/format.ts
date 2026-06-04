@@ -7,7 +7,6 @@ const ACTION_STYLES: Record<Action, string> = {
   hold: "bg-flat/15 text-flat ring-1 ring-flat/30",
   reduce: "bg-down/15 text-down ring-1 ring-down/30",
   sell: "bg-loss/15 text-loss ring-1 ring-loss/30",
-  short: "bg-loss/20 text-loss ring-1 ring-loss/40",
 };
 
 export function actionStyle(action: Action): string {
@@ -35,15 +34,9 @@ const currencyFmt = new Intl.NumberFormat("en-US", {
   currency: "USD",
   maximumFractionDigits: 0,
 });
-const currencyFmtCents = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 
-export function formatCurrency(value: number, cents = false): string {
-  return (cents ? currencyFmtCents : currencyFmt).format(value);
+export function formatCurrency(value: number): string {
+  return currencyFmt.format(value);
 }
 
 /** Signed currency, e.g. "+$1,240" / "-$320". */

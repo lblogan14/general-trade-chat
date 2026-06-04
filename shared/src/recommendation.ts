@@ -2,8 +2,13 @@ import { z } from "zod";
 import { scopeSchema, timeHorizonSchema } from "./scope.js";
 import { agentSignalSchema } from "./signal.js";
 
-/** The single actionable verdict the swarm commits to for a symbol. */
-export const actionSchema = z.enum(["buy", "accumulate", "hold", "reduce", "sell", "short"]);
+/**
+ * The single actionable verdict the swarm commits to for a symbol. Note: this
+ * beginner-focused system does not recommend short-selling, so there is no
+ * "short" action (shorting is explained in the glossary as an advanced concept,
+ * but the swarm only ever suggests long-side actions).
+ */
+export const actionSchema = z.enum(["buy", "accumulate", "hold", "reduce", "sell"]);
 export type Action = z.infer<typeof actionSchema>;
 
 /**

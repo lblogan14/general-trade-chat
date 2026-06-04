@@ -9,11 +9,10 @@ export interface AreaPoint {
 interface Props {
   points: AreaPoint[];
   height?: number;
-  showBenchmark?: boolean;
 }
 
-/** P&L / equity area chart with an optional dashed benchmark line. */
-export function AreaChart({ points, height = 220, showBenchmark = true }: Props) {
+/** P&L / equity area chart with a dashed benchmark line. */
+export function AreaChart({ points, height = 220 }: Props) {
   if (points.length < 2) return null;
   const w = 600;
   const h = height;
@@ -21,9 +20,8 @@ export function AreaChart({ points, height = 220, showBenchmark = true }: Props)
 
   const values = points.map((p) => p.value);
   const benches = points.map((p) => p.benchmark ?? p.value);
-  const all = showBenchmark ? [...values, ...benches] : values;
-  const min = Math.min(...all);
-  const max = Math.max(...all);
+  const min = Math.min(...values, ...benches);
+  const max = Math.max(...values, ...benches);
   const range = max - min || 1;
 
   const x = (i: number) => (i / (points.length - 1)) * w;
@@ -34,9 +32,7 @@ export function AreaChart({ points, height = 220, showBenchmark = true }: Props)
 
   const line = `M${points.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" L")}`;
   const area = `${line} L${w},${h} L0,${h} Z`;
-  const benchLine = showBenchmark
-    ? `M${points.map((p, i) => `${x(i).toFixed(1)},${y(p.benchmark ?? p.value).toFixed(1)}`).join(" L")}`
-    : "";
+  const benchLine = `M${points.map((p, i) => `${x(i).toFixed(1)},${y(p.benchmark ?? p.value).toFixed(1)}`).join(" L")}`;
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
@@ -61,16 +57,14 @@ export function AreaChart({ points, height = 220, showBenchmark = true }: Props)
         />
       ))}
       <path d={area} fill="url(#area-fill)" />
-      {showBenchmark && (
-        <path
-          d={benchLine}
-          fill="none"
-          stroke={SEMANTIC.fgSubtle}
-          strokeWidth={1.25}
-          strokeDasharray="4 4"
-          vectorEffect="non-scaling-stroke"
-        />
-      )}
+      <path
+        d={benchLine}
+        fill="none"
+        stroke={SEMANTIC.fgSubtle}
+        strokeWidth={1.25}
+        strokeDasharray="4 4"
+        vectorEffect="non-scaling-stroke"
+      />
       <path
         d={line}
         fill="none"

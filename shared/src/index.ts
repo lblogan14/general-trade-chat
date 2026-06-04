@@ -8,4 +8,5 @@ export * from "./prediction.js";
 export * from "./recommendation.js";
 export * from "./scope.js";
 export * from "./signal.js";
+export * from "./synthesis.js";
 export * from "./userDecision.js";

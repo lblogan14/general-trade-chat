@@ -32,7 +32,6 @@ export const AGENT_LABELS: Record<AgentKind, string> = {
 export const SEMANTIC = {
   gain: "#22c55e",
   loss: "#f43f5e",
-  flat: "#94a3b8",
   up: "#3b82f6",
   down: "#f59e0b",
   brand: "#6366f1",

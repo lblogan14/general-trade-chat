@@ -1,54 +1,13 @@
-import type { Action, AgentSignal, Recommendation, Scope, TimeHorizon } from "@gtas/shared";
-import { DISCLAIMER } from "@gtas/shared";
+import type { AgentSignal, Recommendation, Scope, TimeHorizon } from "@gtas/shared";
+import { type Aggregate, aggregate, DISCLAIMER, recommendationSchema } from "@gtas/shared";
 import { z } from "zod";
 import { isStubMode } from "../env.js";
 import { getChatModel } from "../llm/provider.js";
 
-const DIRECTION_SCORE = { long: 1, short: -1, neutral: 0 } as const;
-
-interface Aggregate {
-  /** Confidence-weighted net direction in [-1, 1]. */
-  net: number;
-  conviction: number;
-  agreement: Recommendation["agentAgreement"];
-  action: Action;
-}
-
-/**
- * Pure, deterministic aggregation of agent signals. This is the transparent
- * "confidence-weighted vote" — a learned aggregator can replace it later once
- * there's labeled outcome history, without changing callers.
- */
-export function aggregate(signals: AgentSignal[]): Aggregate {
-  if (signals.length === 0) {
-    return { net: 0, conviction: 0, agreement: "split", action: "hold" };
-  }
-
-  const weightSum = signals.reduce((s, x) => s + x.confidence, 0) || 1;
-  const net =
-    signals.reduce((s, x) => s + DIRECTION_SCORE[x.direction] * x.confidence, 0) / weightSum;
-
-  const longs = signals.filter((s) => s.direction === "long").length;
-  const shorts = signals.filter((s) => s.direction === "short").length;
-  const neutrals = signals.length - longs - shorts;
-
-  let agreement: Recommendation["agentAgreement"];
-  const top = Math.max(longs, shorts, neutrals);
-  if (top === signals.length) agreement = "unanimous";
-  else if (longs > 0 && shorts > 0 && longs === shorts) agreement = "contested";
-  else if (top >= Math.ceil((signals.length * 2) / 3)) agreement = "majority";
-  else agreement = "split";
-
-  return { net, conviction: Math.abs(net), agreement, action: actionFromNet(net) };
-}
-
-function actionFromNet(net: number): Action {
-  if (net >= 0.5) return "buy";
-  if (net >= 0.15) return "accumulate";
-  if (net > -0.15) return "hold";
-  if (net > -0.5) return "reduce";
-  return "sell";
-}
+// Aggregation lives in the shared contract (single source of truth across
+// backend synthesis, the mock generator, and the dashboard). Re-exported here
+// for the existing unit tests and local callers.
+export { aggregate };
 
 /** Prose section produced by the synthesis LLM (or templated in stub mode). */
 const thesisSchema = z.object({
@@ -73,7 +32,7 @@ export async function synthesize(
     ? templateThesis(symbol, agg, signals)
     : await writeThesis(symbol, scope.timeHorizon, agg, signals);
 
-  return {
+  return recommendationSchema.parse({
     symbol,
     action: agg.action,
     conviction: Number(agg.conviction.toFixed(2)),
@@ -83,7 +42,7 @@ export async function synthesize(
     timeHorizon: scope.timeHorizon,
     agentAgreement: agg.agreement,
     signals,
-  };
+  });
 }
 
 function templateThesis(symbol: string, agg: Aggregate, signals: AgentSignal[]): Thesis {

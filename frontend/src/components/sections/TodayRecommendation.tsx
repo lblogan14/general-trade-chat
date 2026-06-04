@@ -1,6 +1,6 @@
 import type { NewsItem, RecommendationRun, UserAction } from "@gtas/shared";
 import { useState } from "react";
-import { actionStyle, convictionPercent } from "../../lib/format";
+import { actionStyle, agreementLabel, convictionPercent } from "../../lib/format";
 import { sectionHelp } from "../../lib/help";
 import { AGENT_COLORS, AGENT_LABELS, confidenceColor } from "../../lib/palette";
 import { Meter } from "../charts/Meter";
@@ -73,7 +73,9 @@ export function TodayRecommendation({ run, news, onLogDecision }: Props) {
             <Pill className={`text-sm uppercase ${actionStyle(rec.action)}`}>{rec.action}</Pill>
           </div>
           <div className="mt-1 flex items-center gap-2">
-            <Pill className={AGREEMENT_STYLE[rec.agentAgreement] ?? ""}>{rec.agentAgreement}</Pill>
+            <Pill className={AGREEMENT_STYLE[rec.agentAgreement] ?? ""}>
+              {agreementLabel(rec.agentAgreement)}
+            </Pill>
             <span className="text-xs text-fg-muted capitalize">{rec.timeHorizon} horizon</span>
           </div>
         </div>

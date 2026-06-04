@@ -1,6 +1,7 @@
 import type {
   Feedback,
   FeedbackInput,
+  HealthResponse,
   ListRunsResponse,
   RecommendationRun,
   TriggerRunInput,
@@ -21,10 +22,8 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** Typed client over the backend API. Shapes come from @gtas/shared (single source of truth). */
 export const api = {
-  health: () =>
-    http<{ status: string; agentMode: "stub" | "live"; version: string }>("/api/health"),
+  health: () => http<HealthResponse>("/api/health"),
   listRuns: () => http<ListRunsResponse>("/api/runs"),
-  getRun: (id: string) => http<RecommendationRun>(`/api/runs/${id}`),
   triggerRun: (input: TriggerRunInput) =>
     http<RecommendationRun>("/api/runs", { method: "POST", body: JSON.stringify(input) }),
   sendFeedback: (input: FeedbackInput) =>

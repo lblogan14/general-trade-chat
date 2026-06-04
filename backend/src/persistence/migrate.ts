@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 
 CREATE INDEX IF NOT EXISTS recommendations_run_id_idx ON recommendations(run_id);
 CREATE INDEX IF NOT EXISTS feedback_run_id_idx ON feedback(run_id);
+CREATE INDEX IF NOT EXISTS runs_created_at_idx ON runs(created_at DESC);
 `;
 
 async function main(): Promise<void> {
@@ -58,7 +59,9 @@ async function main(): Promise<void> {
   await closePool();
 }
 
-main().catch((err) => {
-  logger.error("migrate.failed", { error: String(err) });
-  process.exitCode = 1;
-});
+main()
+  .catch((err) => {
+    logger.error("migrate.failed", { error: String(err) });
+    process.exitCode = 1;
+  })
+  .finally(() => closePool().catch(() => {}));

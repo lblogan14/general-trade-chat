@@ -1,15 +1,20 @@
 import type { AgentSignal, RunStatus, Scope } from "@gtas/shared";
-import { jsonb, pgTable, real, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, jsonb, pgTable, real, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 /** One swarm run over a scope. */
-export const runs = pgTable("runs", {
-  id: uuid("id").primaryKey(),
-  status: text("status").$type<RunStatus>().notNull(),
-  scope: jsonb("scope").$type<Scope>().notNull(),
-  error: text("error"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  completedAt: timestamp("completed_at", { withTimezone: true }),
-});
+export const runs = pgTable(
+  "runs",
+  {
+    id: uuid("id").primaryKey(),
+    status: text("status").$type<RunStatus>().notNull(),
+    scope: jsonb("scope").$type<Scope>().notNull(),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  // Supports the `ORDER BY created_at DESC LIMIT n` access pattern of listRuns.
+  (table) => [index("runs_created_at_idx").on(table.createdAt.desc())],
+);
 
 /** One synthesized recommendation (per symbol) belonging to a run. */
 export const recommendations = pgTable("recommendations", {

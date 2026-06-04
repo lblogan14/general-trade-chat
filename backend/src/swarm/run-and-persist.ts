@@ -9,7 +9,14 @@ import { runSwarm } from "./run.js";
 export function resolveScope(): Scope {
   const raw = process.env.GTAS_SCOPE_JSON;
   if (!raw) return defaultScope;
-  const parsed = scopeSchema.safeParse(JSON.parse(raw));
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (err) {
+    logger.warn("scope.invalid_json_fallback_default", { error: String(err) });
+    return defaultScope;
+  }
+  const parsed = scopeSchema.safeParse(json);
   if (!parsed.success) {
     logger.warn("scope.invalid_env_fallback_default", { error: parsed.error.message });
     return defaultScope;

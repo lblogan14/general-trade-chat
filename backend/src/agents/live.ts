@@ -1,4 +1,5 @@
 import type { AgentKind, AgentSignal } from "@gtas/shared";
+import { agentSignalSchema } from "@gtas/shared";
 import type { ModelTier } from "../llm/provider.js";
 import { getChatModel } from "../llm/provider.js";
 import { type AgentContext, type SignalCore, signalCoreSchema } from "./types.js";
@@ -27,7 +28,10 @@ export async function analyzeWithLLM(
     { role: "user", content: prompt.user },
   ]);
 
-  return {
+  // Validate the assembled signal against the shared contract before returning,
+  // so a provider returning out-of-range/empty fields fails loudly (the run
+  // records the error) rather than leaking bad data downstream.
+  return agentSignalSchema.parse({
     agent: kind,
     symbol: ctx.symbol,
     direction: core.direction,
@@ -35,7 +39,7 @@ export async function analyzeWithLLM(
     rationale: core.rationale,
     evidence: core.evidence,
     generatedAt: new Date().toISOString(),
-  };
+  });
 }
 
 /** Shared framing appended to every agent's system prompt. */

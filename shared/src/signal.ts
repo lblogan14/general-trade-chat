@@ -20,8 +20,12 @@ export type Direction = z.infer<typeof directionSchema>;
 export const evidenceSchema = z.object({
   claim: z.string().min(1),
   source: z.string().optional(),
-  /** ISO-8601 timestamp of when the underlying datum was true. */
-  observedAt: z.string().datetime().optional(),
+  /**
+   * Human-readable "as of" date for the underlying datum, as reported by the
+   * source/LLM (e.g. "2026-06-03" or "Q1 earnings call"). Not a strict system
+   * timestamp — that's `generatedAt`, which stays ISO-8601.
+   */
+  observedAt: z.string().optional(),
 });
 export type Evidence = z.infer<typeof evidenceSchema>;
 

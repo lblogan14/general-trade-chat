@@ -21,7 +21,9 @@ async function main(): Promise<void> {
   await closePool();
 }
 
-main().catch((err) => {
-  logger.error("swarm.cron.failed", { error: String(err) });
-  process.exitCode = 1;
-});
+main()
+  .catch((err) => {
+    logger.error("swarm.cron.failed", { error: String(err) });
+    process.exitCode = 1;
+  })
+  .finally(() => closePool().catch(() => {}));

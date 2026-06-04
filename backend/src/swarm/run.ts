@@ -19,24 +19,37 @@ export async function runSwarm(scope: Scope): Promise<RecommendationRun> {
 
   logger.info("swarm.run.start", { runId: id, symbols: scope.symbols });
 
+  const errors: string[] = [];
   for (const symbol of scope.symbols) {
     try {
       const result = await graph.invoke({ symbol, scope });
       if (result.recommendation) {
         recommendations.push(result.recommendation);
+      } else {
+        errors.push(`${symbol}: no recommendation produced`);
       }
     } catch (err) {
-      logger.error("swarm.symbol.failed", { runId: id, symbol, error: String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      errors.push(`${symbol}: ${message}`);
+      logger.error("swarm.symbol.failed", { runId: id, symbol, error: message });
     }
   }
 
-  logger.info("swarm.run.complete", { runId: id, count: recommendations.length });
+  // The run only "completed" if it produced at least one recommendation.
+  // Zero recommendations for a non-empty scope is a failure, not silent success.
+  const failed = recommendations.length === 0 && scope.symbols.length > 0;
+  logger.info("swarm.run.complete", {
+    runId: id,
+    count: recommendations.length,
+    failures: errors.length,
+  });
 
   return {
     id,
-    status: "completed",
+    status: failed ? "failed" : "completed",
     scope,
     recommendations,
+    error: errors.length > 0 ? errors.join("; ") : undefined,
     createdAt,
     completedAt: new Date().toISOString(),
   };

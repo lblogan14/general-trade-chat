@@ -1,25 +1,31 @@
-import type {
-  Action,
-  AgentKind,
-  AgentSignal,
-  DashboardSnapshot,
-  DecisionEntry,
-  Direction,
-  EquityPoint,
-  NewsItem,
-  Position,
-  Prediction,
-  Recommendation,
-  RecommendationRun,
-  SentimentLabel,
-  UserAction,
-  UserDecision,
+import {
+  type AgentKind,
+  type AgentSignal,
+  actionFromNet,
+  agreementOf,
+  type DashboardSnapshot,
+  type DecisionEntry,
+  DIRECTION_SCORE,
+  type Direction,
+  type EquityPoint,
+  type NewsItem,
+  type Position,
+  type Prediction,
+  type Recommendation,
+  type RecommendationRun,
+  type Scope,
+  type SentimentLabel,
+  type UserAction,
+  type UserDecision,
 } from "@gtas/shared";
 
 /*
- * Deterministic mock data for the control center. Generated once per "run" and
- * cached by TanStack Query. Conforms to the @gtas/shared contract so the real
- * backend (paper-trading engine) can drop in behind the same shapes later.
+ * Dashboard data generator. The PORTFOLIO layer (positions, equity, predictions,
+ * news, journal) is a deterministic paper-trading SIMULATION. When a real
+ * persisted run is passed in, its recommendations + agent signals are used
+ * verbatim as `latestRun` (so the dashboard shows real Gemini output and
+ * feedback targets a real, persisted runId); otherwise a mock run is generated
+ * for offline/demo use. Real price-based P&L is a future increment.
  */
 
 /** Seedable PRNG (mulberry32) — stable output for a given seed. */
@@ -42,6 +48,16 @@ function uuid(rand: () => number): string {
   return `${hex(8)}-${hex(4)}-4${hex(3)}-${(Math.floor(rand() * 4) + 8).toString(16)}${hex(3)}-${hex(12)}`;
 }
 
+/** Stable numeric seed from a string (e.g. a real run id). */
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 interface Instrument {
   symbol: string;
   name: string;
@@ -58,9 +74,20 @@ const UNIVERSE: Instrument[] = [
   { symbol: "ETH-USD", name: "Ethereum", price: 3520, assetClass: "crypto" },
 ];
 
+function instrumentFor(symbol: string): Instrument {
+  return (
+    UNIVERSE.find((i) => i.symbol === symbol) ?? {
+      symbol,
+      name: symbol,
+      price: 100,
+      assetClass: symbol.includes("-") ? "crypto" : "equity",
+    }
+  );
+}
+
 const AGENTS: AgentKind[] = ["technical", "social", "search"];
 
-const RATIONALES: Record<AgentKind, string[]> = {
+const RATIONALES: Record<AgentKind, [string, string, string]> = {
   technical: [
     "Price reclaimed the 50-day MA with rising RSI and expanding volume.",
     "Bearish MACD cross and a lower high suggest momentum is fading.",
@@ -78,26 +105,15 @@ const RATIONALES: Record<AgentKind, string[]> = {
   ],
 };
 
-const DIRECTION_SCORE: Record<Direction, number> = { long: 1, short: -1, neutral: 0 };
-
-function actionFromNet(net: number): Action {
-  if (net >= 0.5) return "buy";
-  if (net >= 0.15) return "accumulate";
-  if (net > -0.15) return "hold";
-  if (net > -0.5) return "reduce";
-  return "sell";
-}
-
-function agreementOf(signals: AgentSignal[]): Recommendation["agentAgreement"] {
-  const longs = signals.filter((s) => s.direction === "long").length;
-  const shorts = signals.filter((s) => s.direction === "short").length;
-  const neutrals = signals.length - longs - shorts;
-  const top = Math.max(longs, shorts, neutrals);
-  if (top === signals.length) return "unanimous";
-  if (longs > 0 && shorts > 0 && longs === shorts) return "contested";
-  if (top >= Math.ceil((signals.length * 2) / 3)) return "majority";
-  return "split";
-}
+/** News templates paired with a consistent sentiment (no headline/label mismatch). */
+const HEADLINES: { text: string; sentiment: SentimentLabel }[] = [
+  { text: "{sym} rallies as analysts lift price targets ahead of earnings", sentiment: "bullish" },
+  { text: "Options flow turns bullish on {sym} amid sector rotation", sentiment: "bullish" },
+  { text: "Traders trim {sym} exposure on profit-taking, charts show", sentiment: "bearish" },
+  { text: "{sym} slides as macro data cools rate-cut bets", sentiment: "bearish" },
+  { text: "{sym} chatter spikes after a product roadmap leak", sentiment: "neutral" },
+  { text: "{sym} holds key support as dip-buyers step in", sentiment: "bullish" },
+];
 
 const NEWS_SOURCES = [
   { source: "Reuters", url: "https://www.reuters.com/markets/", kind: "news" as const },
@@ -108,80 +124,87 @@ const NEWS_SOURCES = [
   { source: "StockTwits", url: "https://stocktwits.com/", kind: "social" as const },
 ];
 
-const HEADLINES = [
-  "{sym} rallies as analysts lift price targets ahead of earnings",
-  "Options flow turns bullish on {sym} amid sector rotation",
-  "Traders trim {sym} exposure on profit-taking, charts show",
-  "{sym} chatter spikes after product roadmap leak",
-  "Macro data cools rate-cut bets, pressuring {sym}",
-  "{sym} holds key support as dip-buyers step in",
-];
-
-function sentimentFromScore(score: number): SentimentLabel {
-  if (score > 0.2) return "bullish";
-  if (score < -0.2) return "bearish";
-  return "neutral";
+function sentimentScore(label: SentimentLabel, rand: () => number): number {
+  if (label === "bullish") return round2(0.4 + rand() * 0.5);
+  if (label === "bearish") return round2(-(0.4 + rand() * 0.5));
+  return round2((rand() - 0.5) * 0.3);
 }
 
 const DAY_MS = 86_400_000;
+const START_EQUITY = 100_000;
+const ALLOWANCE_LIMIT = 25_000;
 
-export function generateDashboard(seed = 1, now = Date.now()): DashboardSnapshot {
-  const rand = rng(seed * 2654435761);
-  const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)] as T;
-
-  // Scope: 4 instruments.
-  const instruments = [...UNIVERSE].sort(() => rand() - 0.5).slice(0, 4);
-  const scope = {
-    symbols: instruments.map((i) => i.symbol),
-    assetClasses: Array.from(new Set(instruments.map((i) => i.assetClass))),
-    strategies: ["momentum", "value"],
-    timeHorizon: "swing" as const,
-  };
-
-  const runId = uuid(rand);
+/**
+ * @param seed   varies the simulation (bumped by "Run swarm now" in demo mode)
+ * @param now    timestamp anchor (defaults to call time)
+ * @param realRun optional real persisted run to use as the live recommendations
+ */
+export function generateDashboard(
+  seed = 1,
+  now = Date.now(),
+  realRun?: RecommendationRun,
+): DashboardSnapshot {
+  // Seed from the real run id when present so the simulation is stable per run.
+  const baseSeed = realRun ? hashString(realRun.id) : seed * 2654435761;
+  const rand = rng(baseSeed >>> 0);
   const nowIso = new Date(now).toISOString();
 
-  // Per-symbol signals + synthesized recommendation.
-  const recommendations: Recommendation[] = instruments.map((inst) => {
-    const signals: AgentSignal[] = AGENTS.map((agent) => {
-      const roll = rand();
-      const direction: Direction = roll > 0.62 ? "long" : roll > 0.34 ? "neutral" : "short";
-      const confidence = round2(0.5 + rand() * 0.45);
-      const idx = direction === "long" ? 0 : direction === "short" ? 1 : 2;
+  // --- Scope, instruments, recommendations (real when a run is supplied) -----
+  let scope: Scope;
+  let recommendations: Recommendation[];
+  let runId: string;
+
+  if (realRun && realRun.recommendations.length > 0) {
+    scope = realRun.scope;
+    recommendations = realRun.recommendations;
+    runId = realRun.id;
+  } else {
+    const shuffled = [...UNIVERSE].sort(() => rand() - 0.5).slice(0, 4);
+    scope = {
+      symbols: shuffled.map((i) => i.symbol),
+      assetClasses: Array.from(new Set(shuffled.map((i) => i.assetClass))),
+      strategies: ["momentum", "value"],
+      timeHorizon: "swing",
+    };
+    runId = uuid(rand);
+    recommendations = shuffled.map((inst) => {
+      const signals: AgentSignal[] = AGENTS.map((agent) => {
+        const roll = rand();
+        const direction: Direction = roll > 0.62 ? "long" : roll > 0.34 ? "neutral" : "short";
+        const idx = direction === "long" ? 0 : direction === "short" ? 1 : 2;
+        return {
+          agent,
+          symbol: inst.symbol,
+          direction,
+          confidence: round2(0.5 + rand() * 0.45),
+          rationale: RATIONALES[agent][idx],
+          evidence: [],
+          generatedAt: nowIso,
+        };
+      });
+      const weight = signals.reduce((s, x) => s + x.confidence, 0) || 1;
+      const net =
+        signals.reduce((s, x) => s + DIRECTION_SCORE[x.direction] * x.confidence, 0) / weight;
+      const agreement = agreementOf(signals);
+      const inst2 = inst;
       return {
-        agent,
-        symbol: inst.symbol,
-        direction,
-        confidence,
-        rationale: RATIONALES[agent][idx] as string,
-        evidence: [],
-        generatedAt: nowIso,
+        symbol: inst2.symbol,
+        action: actionFromNet(net),
+        conviction: round2(Math.abs(net)),
+        summary: `Swarm leans ${actionFromNet(net).toUpperCase()} on ${inst2.name} (${inst2.symbol}) for a swing horizon, with ${agreement} agreement across ${signals.length} agents.`,
+        keyDrivers: signals.filter((s) => s.direction !== "neutral").map((s) => s.rationale),
+        risks: [
+          "A broad risk-off move could override the single-name thesis.",
+          "Sentiment can reverse quickly on an unexpected headline.",
+        ],
+        timeHorizon: "swing",
+        agentAgreement: agreement,
+        signals,
       };
     });
+  }
 
-    const weight = signals.reduce((s, x) => s + x.confidence, 0) || 1;
-    const net =
-      signals.reduce((s, x) => s + DIRECTION_SCORE[x.direction] * x.confidence, 0) / weight;
-    const action = actionFromNet(net);
-    const conviction = round2(Math.abs(net));
-
-    return {
-      symbol: inst.symbol,
-      action,
-      conviction,
-      summary: `Swarm leans ${action.toUpperCase()} on ${inst.name} (${inst.symbol}) for a swing horizon, with ${agreementOf(signals)} agreement across ${signals.length} agents.`,
-      keyDrivers: signals.filter((s) => s.direction !== "neutral").map((s) => s.rationale),
-      risks: [
-        "A broad risk-off move could override the single-name thesis.",
-        "Sentiment can reverse quickly on an unexpected headline.",
-      ],
-      timeHorizon: "swing",
-      agentAgreement: agreementOf(signals),
-      signals,
-    };
-  });
-
-  const latestRun: RecommendationRun = {
+  const latestRun: RecommendationRun = realRun ?? {
     id: runId,
     status: "completed",
     scope,
@@ -190,63 +213,60 @@ export function generateDashboard(seed = 1, now = Date.now()): DashboardSnapshot
     completedAt: nowIso,
   };
 
-  // 30-day equity curve with a benchmark.
-  const startEquity = 100_000;
-  const equitySeries: EquityPoint[] = [];
-  let equity = startEquity;
-  let bench = startEquity;
-  let realized = 0;
-  for (let i = 29; i >= 0; i--) {
-    const drift = (rand() - 0.46) * 0.018;
-    equity *= 1 + drift;
-    bench *= 1 + (rand() - 0.48) * 0.012;
-    realized += (rand() - 0.4) * 320;
-    equitySeries.push({
-      date: new Date(now - i * DAY_MS).toISOString().slice(0, 10),
-      equity: round2(equity),
-      realizedPnl: round2(realized),
-      unrealizedPnl: round2(equity - startEquity - realized),
-      benchmarkEquity: round2(bench),
-    });
-  }
-  const last = equitySeries.at(-1) as EquityPoint;
-  const prev = equitySeries.at(-2) as EquityPoint;
+  const instruments = scope.symbols.map(instrumentFor);
+  const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)] as T;
 
-  // Open simulated positions.
-  const positions: Position[] = instruments.slice(0, 3).map((inst, i) => {
-    const dir =
-      recommendations[i]?.action === "sell" || recommendations[i]?.action === "short" ? -1 : 1;
-    const qty = dir * Math.max(1, Math.round((6000 + rand() * 6000) / inst.price));
+  // --- Open simulated positions (long-only; from buy/accumulate calls) -------
+  const longRecs = recommendations.filter((r) => r.action === "buy" || r.action === "accumulate");
+  const positions: Position[] = longRecs.slice(0, 3).map((rec) => {
+    const inst = instrumentFor(rec.symbol);
+    const qty = Math.max(1, Math.round((5000 + rand() * 7000) / inst.price));
     const entry = round2(inst.price * (1 - (rand() - 0.5) * 0.06));
     const current = inst.price;
-    const marketValue = round2(qty * current);
-    const unrealized = round2(qty * (current - entry));
     return {
       id: uuid(rand),
       symbol: inst.symbol,
       quantity: qty,
       avgEntryPrice: entry,
       currentPrice: current,
-      marketValue,
-      unrealizedPnl: unrealized,
+      marketValue: round2(qty * current),
+      unrealizedPnl: round2(qty * (current - entry)),
       unrealizedPnlPct: round2((current - entry) / entry),
-      openedFromAction: (recommendations[i]?.action ?? "buy") as Action,
+      openedFromAction: rec.action,
       openedAt: new Date(now - Math.floor(rand() * 6) * DAY_MS).toISOString(),
       runId,
     };
   });
 
-  const allowanceLimit = 25_000;
+  // --- 30-day equity curve with a benchmark ----------------------------------
+  const equitySeries: EquityPoint[] = [];
+  let equity = START_EQUITY;
+  let bench = START_EQUITY;
+  let realized = 0;
+  for (let i = 29; i >= 0; i--) {
+    equity *= 1 + (rand() - 0.46) * 0.018;
+    bench *= 1 + (rand() - 0.48) * 0.012;
+    realized += (rand() - 0.4) * 320;
+    equitySeries.push({
+      date: new Date(now - i * DAY_MS).toISOString().slice(0, 10),
+      equity: round2(equity),
+      realizedPnl: round2(realized),
+      unrealizedPnl: round2(equity - START_EQUITY - realized),
+      benchmarkEquity: round2(bench),
+    });
+  }
+  const last = equitySeries.at(-1) as EquityPoint;
+  const prev = equitySeries.at(-2) as EquityPoint;
+
   const allowanceUsed = round2(
-    positions.reduce((s, p) => s + Math.abs(p.quantity) * p.avgEntryPrice, 0) % allowanceLimit,
+    positions.reduce((s, p) => s + p.quantity * p.avgEntryPrice, 0) % ALLOWANCE_LIMIT,
   );
 
-  // Predictions (mix graded + pending).
-  const predictions: Prediction[] = Array.from({ length: 6 }, (_, i) => {
-    const inst = pick(UNIVERSE);
-    const graded = i > 1;
+  // --- Predictions (stats derived from the generated data — no contradiction) -
+  const predictions: Prediction[] = Array.from({ length: 8 }, (_, i) => {
+    const inst = pick(instruments);
+    const graded = i >= 2;
     const realizedReturn = graded ? round2((rand() - 0.42) * 0.08) : undefined;
-    const confidence = round2(0.55 + rand() * 0.4);
     const direction: Direction = rand() > 0.5 ? "long" : "short";
     const correct =
       realizedReturn === undefined
@@ -259,34 +279,33 @@ export function generateDashboard(seed = 1, now = Date.now()): DashboardSnapshot
       symbol: inst.symbol,
       action: direction === "long" ? "buy" : "reduce",
       direction,
-      confidence,
+      confidence: round2(0.55 + rand() * 0.4),
       timeHorizon: "swing",
       predictedAt: new Date(now - (i + 2) * DAY_MS).toISOString(),
-      resolvesAt: new Date(now + (5 - i) * DAY_MS).toISOString(),
+      resolvesAt: new Date(now + (6 - i) * DAY_MS).toISOString(),
       status: graded ? (correct ? "correct" : "incorrect") : "pending",
       realizedReturn,
       benchmarkReturn: graded ? round2((rand() - 0.48) * 0.04) : undefined,
     };
   });
-
   const gradedPreds = predictions.filter((p) => p.status === "correct" || p.status === "incorrect");
+  const correctCount = predictions.filter((p) => p.status === "correct").length;
   const predictionStats = {
-    total: 42,
-    graded: 34,
-    correct: 22,
-    accuracy: round2(22 / 34),
-    avgReturn: round2(
-      gradedPreds.reduce((s, p) => s + (p.realizedReturn ?? 0), 0) / (gradedPreds.length || 1) ||
-        0.012,
-    ),
+    total: predictions.length,
+    graded: gradedPreds.length,
+    correct: correctCount,
+    accuracy: gradedPreds.length ? round2(correctCount / gradedPreds.length) : 0,
+    avgReturn: gradedPreds.length
+      ? round2(gradedPreds.reduce((s, p) => s + (p.realizedReturn ?? 0), 0) / gradedPreds.length)
+      : 0,
     byAgent: AGENTS.map((agent, i) => ({
       agent,
-      accuracy: round2(0.55 + ((seed + i) % 4) * 0.06),
-      graded: 30 + i,
+      accuracy: round2(0.55 + ((hashString(runId) + i) % 4) * 0.06),
+      graded: gradedPreds.length,
     })),
   };
 
-  // Decision journal.
+  // --- Decision journal (the swarm's real calls) -----------------------------
   const decisions: DecisionEntry[] = recommendations.map((rec, i) => {
     const acted = rec.action !== "hold";
     const closed = i % 3 === 0;
@@ -306,10 +325,10 @@ export function generateDashboard(seed = 1, now = Date.now()): DashboardSnapshot
     };
   });
 
-  // The user's own decision history (historical user data).
+  // --- User decision history -------------------------------------------------
   const USER_ACTIONS: UserAction[] = ["followed", "followed", "adjusted", "watchlist", "dismissed"];
   const userDecisions: UserDecision[] = Array.from({ length: 12 }, (_, i) => {
-    const inst = pick(UNIVERSE);
+    const inst = pick(instruments);
     const userAction = USER_ACTIONS[Math.floor(rand() * USER_ACTIONS.length)] as UserAction;
     const acted = userAction === "followed" || userAction === "adjusted";
     const resolved = acted && i > 2;
@@ -328,23 +347,23 @@ export function generateDashboard(seed = 1, now = Date.now()): DashboardSnapshot
     };
   });
 
-  // News + social feed.
+  // --- News & social feed (sentiment matches the headline) -------------------
   const news: NewsItem[] = Array.from({ length: 8 }, (_, i) => {
     const inst = pick(instruments);
     const src = NEWS_SOURCES[i % NEWS_SOURCES.length] as (typeof NEWS_SOURCES)[number];
-    const score = round2((rand() - 0.45) * 1.6);
+    const headline = HEADLINES[i % HEADLINES.length] as (typeof HEADLINES)[number];
     return {
       id: uuid(rand),
       kind: src.kind,
-      title: (HEADLINES[i % HEADLINES.length] as string).replace("{sym}", inst.symbol),
+      title: headline.text.replace("{sym}", inst.symbol),
       url: src.url,
       source: src.source,
       publishedAt: new Date(now - i * 5_400_000).toISOString(),
       symbols: [inst.symbol],
-      sentimentScore: score,
-      sentiment: sentimentFromScore(score),
+      sentimentScore: sentimentScore(headline.sentiment, rand),
+      sentiment: headline.sentiment,
       summary: undefined,
-      surfacedBy: score === 0 ? "search" : pick(AGENTS),
+      surfacedBy: pick(AGENTS),
     };
   });
 
@@ -353,19 +372,19 @@ export function generateDashboard(seed = 1, now = Date.now()): DashboardSnapshot
     summary: {
       equity: last.equity,
       cashAvailable: round2(last.equity - positions.reduce((s, p) => s + p.marketValue, 0)),
-      totalPnl: round2(last.equity - startEquity),
-      totalPnlPct: round2((last.equity - startEquity) / startEquity),
+      totalPnl: round2(last.equity - START_EQUITY),
+      totalPnlPct: round2((last.equity - START_EQUITY) / START_EQUITY),
       dayPnl: round2(last.equity - prev.equity),
       dayPnlPct: round2((last.equity - prev.equity) / prev.equity),
-      winRate: round2(0.58 + (seed % 5) * 0.03),
+      winRate: round2(0.58 + (baseSeed % 5) * 0.03),
       openPositions: positions.length,
-      alphaPct: round2((last.equity - (last.benchmarkEquity ?? last.equity)) / startEquity),
+      alphaPct: round2((last.equity - (last.benchmarkEquity ?? last.equity)) / START_EQUITY),
     },
     allowance: {
       date: new Date(now).toISOString().slice(0, 10),
-      limit: allowanceLimit,
+      limit: ALLOWANCE_LIMIT,
       used: allowanceUsed,
-      remaining: round2(allowanceLimit - allowanceUsed),
+      remaining: round2(ALLOWANCE_LIMIT - allowanceUsed),
     },
     equitySeries,
     positions,

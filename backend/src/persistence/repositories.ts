@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Feedback, FeedbackInput, Recommendation, RecommendationRun } from "@gtas/shared";
 import { desc, eq, inArray } from "drizzle-orm";
-import { db } from "./db.js";
+import { getDb } from "./db.js";
 import {
   feedback as feedbackTable,
   type RecommendationRow,
@@ -38,6 +38,7 @@ function rowToRun(run: RunRow, recs: RecommendationRow[]): RecommendationRun {
 
 /** Persist a completed run and its recommendations in a single transaction. */
 export async function saveRun(run: RecommendationRun): Promise<void> {
+  const db = getDb();
   await db.transaction(async (tx) => {
     await tx.insert(runsTable).values({
       id: run.id,
@@ -70,6 +71,7 @@ export async function saveRun(run: RecommendationRun): Promise<void> {
 
 /** Most recent runs (with their recommendations), newest first. */
 export async function listRuns(limit = 20): Promise<RecommendationRun[]> {
+  const db = getDb();
   const runRows = await db.select().from(runsTable).orderBy(desc(runsTable.createdAt)).limit(limit);
   if (runRows.length === 0) return [];
 
@@ -94,6 +96,7 @@ export async function listRuns(limit = 20): Promise<RecommendationRun[]> {
 }
 
 export async function getRun(id: string): Promise<RecommendationRun | null> {
+  const db = getDb();
   const [run] = await db.select().from(runsTable).where(eq(runsTable.id, id));
   if (!run) return null;
   const recs = await db.select().from(recsTable).where(eq(recsTable.runId, id));
@@ -102,6 +105,7 @@ export async function getRun(id: string): Promise<RecommendationRun | null> {
 
 /** Persist user feedback on a recommendation. */
 export async function saveFeedback(input: FeedbackInput): Promise<Feedback> {
+  const db = getDb();
   const id = randomUUID();
   const [row] = await db
     .insert(feedbackTable)
