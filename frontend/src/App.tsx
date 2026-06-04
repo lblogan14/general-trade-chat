@@ -1,60 +1,142 @@
-import { DISCLAIMER } from "@gtas/shared";
-import { useQuery } from "@tanstack/react-query";
-import { RecommendationCard } from "./components/RecommendationCard";
-import { RunControls } from "./components/RunControls";
-import { api } from "./lib/api";
+import { DISCLAIMER, type UserAction, type UserDecision } from "@gtas/shared";
+import { useState } from "react";
+import { Sidebar } from "./components/layout/Sidebar";
+import { TopBar } from "./components/layout/TopBar";
+import { AgentSwarm } from "./components/sections/AgentSwarm";
+import { DataAnalysis } from "./components/sections/DataAnalysis";
+import { DecisionJournal } from "./components/sections/DecisionJournal";
+import { KpiStrip } from "./components/sections/KpiStrip";
+import { NewsFeed } from "./components/sections/NewsFeed";
+import { Performance } from "./components/sections/Performance";
+import { Predictions } from "./components/sections/Predictions";
+import { TodayRecommendation } from "./components/sections/TodayRecommendation";
+import { UserDecisions } from "./components/sections/UserDecisions";
+import { DashboardSkeleton } from "./components/ui/Skeleton";
+import { useDashboard } from "./lib/useDashboard";
+import { useHashView } from "./lib/useHashView";
 
 export function App() {
-  const runsQuery = useQuery({ queryKey: ["runs"], queryFn: api.listRuns });
-  const latestRun = runsQuery.data?.runs[0];
+  const [seed, setSeed] = useState(1);
+  const [view, navigate] = useHashView();
+  // Decisions the user logs this session, prepended to the mock history.
+  const [logged, setLogged] = useState<UserDecision[]>([]);
+  const { data, isLoading, isFetching } = useDashboard(seed);
+
+  function logDecision(symbol: string, userAction: UserAction, note?: string) {
+    if (!data) return;
+    const rec = data.latestRun.recommendations.find((r) => r.symbol === symbol);
+    setLogged((prev) => [
+      {
+        id: crypto.randomUUID(),
+        date: new Date().toISOString().slice(0, 10),
+        timestamp: new Date().toISOString(),
+        runId: data.latestRun.id,
+        symbol,
+        recommendedAction: rec?.action ?? "hold",
+        userAction,
+        note: note?.trim() || undefined,
+        outcome: "pending",
+      },
+      ...prev,
+    ]);
+  }
+
+  const allUserDecisions = data ? [...logged, ...data.userDecisions] : [];
+
+  const avgConfidence = data
+    ? data.latestRun.recommendations
+        .flatMap((r) => r.signals)
+        .reduce((s, x, _, arr) => s + x.confidence / arr.length, 0)
+    : 0;
+
+  function renderView() {
+    if (!data) return null;
+
+    if (view === "today") {
+      return (
+        <>
+          <KpiStrip
+            summary={data.summary}
+            allowance={data.allowance}
+            equitySeries={data.equitySeries}
+            avgConfidence={avgConfidence}
+          />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <TodayRecommendation
+              run={data.latestRun}
+              news={data.news}
+              onLogDecision={logDecision}
+            />
+            <AgentSwarm run={data.latestRun} stats={data.predictionStats} />
+            <Performance
+              summary={data.summary}
+              equitySeries={data.equitySeries}
+              positions={data.positions}
+            />
+            <NewsFeed news={data.news} />
+            <Predictions stats={data.predictionStats} predictions={data.predictions} />
+            <DataAnalysis positions={data.positions} news={data.news} />
+            <DecisionJournal decisions={data.decisions} />
+          </div>
+        </>
+      );
+    }
+
+    // Focused single-section views. Panels' grid span classes are inert here.
+    switch (view) {
+      case "agents":
+        return <AgentSwarm run={data.latestRun} stats={data.predictionStats} />;
+      case "performance":
+        return (
+          <Performance
+            summary={data.summary}
+            equitySeries={data.equitySeries}
+            positions={data.positions}
+          />
+        );
+      case "predictions":
+        return <Predictions stats={data.predictionStats} predictions={data.predictions} />;
+      case "analysis":
+        return <DataAnalysis positions={data.positions} news={data.news} />;
+      case "journal":
+        return <DecisionJournal decisions={data.decisions} />;
+      case "decisions":
+        return <UserDecisions decisions={allUserDecisions} />;
+      case "news":
+        return <NewsFeed news={data.news} />;
+      default:
+        return null;
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-      <header className="border-b border-zinc-200 dark:border-zinc-800">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <div>
-            <h1 className="text-xl font-semibold">Trading Agent Swarm</h1>
-            <p className="text-sm text-zinc-500">
-              Independent agents → one synthesized recommendation
-            </p>
-          </div>
-          <RunControls />
-        </div>
-      </header>
+    <div className="flex min-h-screen">
+      <Sidebar active={view} onSelect={navigate} />
 
-      <main className="mx-auto max-w-5xl px-6 py-8">
-        {runsQuery.isLoading && <p className="text-zinc-500">Loading recommendations…</p>}
-        {runsQuery.isError && (
-          <p className="text-red-600">
-            Could not reach the API. Is the backend running on its port?
-          </p>
-        )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          scope={
+            data?.latestRun.scope ?? {
+              symbols: [],
+              assetClasses: [],
+              strategies: [],
+              timeHorizon: "swing",
+            }
+          }
+          generatedAt={data?.generatedAt ?? new Date().toISOString()}
+          agentMode="stub"
+          isRunning={isFetching}
+          onRun={() => setSeed((s) => s + 1)}
+        />
 
-        {latestRun && (
-          <>
-            <div className="mb-4 flex items-baseline justify-between">
-              <h2 className="text-lg font-medium">Latest run</h2>
-              <span className="text-sm text-zinc-500">
-                {new Date(latestRun.createdAt).toLocaleString()} ·{" "}
-                {latestRun.recommendations.length} symbol(s)
-              </span>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {latestRun.recommendations.map((rec) => (
-                <RecommendationCard key={rec.symbol} runId={latestRun.id} recommendation={rec} />
-              ))}
-            </div>
-          </>
-        )}
+        <main className="flex-1 space-y-4 p-5">
+          {isLoading || !data ? <DashboardSkeleton /> : renderView()}
 
-        {!runsQuery.isLoading && !latestRun && (
-          <p className="text-zinc-500">
-            No runs yet. Click <span className="font-medium">Run swarm now</span> to generate one.
-          </p>
-        )}
-      </main>
-
-      <footer className="mx-auto max-w-5xl px-6 py-8 text-xs text-zinc-400">{DISCLAIMER}</footer>
+          <footer className="rounded-xl border border-edge/50 bg-surface/40 px-4 py-3 text-xs text-fg-subtle">
+            ⚠️ {DISCLAIMER}
+          </footer>
+        </main>
+      </div>
     </div>
   );
 }

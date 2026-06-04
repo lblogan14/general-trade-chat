@@ -27,12 +27,26 @@ per symbol. Adding an agent does not change the synthesis contract.
 | LLM | Swappable provider layer — **Gemini** default (`@langchain/google-genai`), OpenAI/Anthropic optional |
 | API | Hono + `@hono/node-server` |
 | DB | Postgres (Drizzle ORM + LangGraph Postgres checkpointer) |
-| Frontend | Vite + React 19 + TanStack Query + Tailwind v4 |
+| Frontend | Vite + React 19 + TanStack Query + Tailwind v4 (dark trading-terminal control center) |
 | Contract | Zod schemas in `shared/` (single source of truth for FE/BE) |
 | Tooling | Biome (lint + format), Vitest, tsup |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
 [docs/ROADMAP.md](docs/ROADMAP.md) for the research-backed feature plan.
+
+## Control-center dashboard
+
+The frontend is a dark, bento-grid control center with a sidebar view switcher:
+
+- **Today** — KPI strip (P&L, portfolio, win rate, confidence, daily allowance), the synthesized recommendation with a per-agent "how we got here" drill-down + source links, the agent swarm, performance, news, predictions, analysis, and journals.
+- **Agents / Performance / Predictions / Analysis** — focused views (agent track records; equity-vs-benchmark + positions; predicted-vs-actual scatter + per-agent accuracy; allocation + sentiment).
+- **Swarm Journal** — what the swarm decided each day. **My Decisions** — the user's own follow/watch/dismiss calls and outcomes, which become historical user data for the feedback loop.
+- **News & Social** — sources behind the analysis, with sentiment tags and outbound links for verification.
+
+The dashboard is **frontend-first**: it renders from a deterministic mock generator
+(`frontend/src/mock/dashboard.ts`) that conforms to the `@gtas/shared` contract, so the
+backend paper-trading engine can drop in behind the same `DashboardSnapshot` shape later.
+"Run swarm now" reshuffles the mock; paper-trading P&L, allowance, and predictions are simulated.
 
 ## Quick start
 

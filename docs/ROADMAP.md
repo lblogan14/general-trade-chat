@@ -15,7 +15,23 @@ the items below are the validated next steps, roughly in priority order.
 - [ ] **Surface disagreement explicitly** — `agentAgreement` already exists; expose
       minority arguments in the UI (disagreement is signal, not noise).
 
-## 2. Feedback loop / learning (the README's feedback requirement)
+## 2. Wire the dashboard to a real backend
+
+The control-center UI is built and runs on a mock `DashboardSnapshot`
+(`frontend/src/mock/dashboard.ts`). To make it real:
+
+- [ ] **Paper-trading engine** — simulate "executing" recommendations against the daily
+      capital allowance; track positions, realized/unrealized P&L, and the equity curve vs a
+      benchmark. Persist to Postgres.
+- [ ] **`GET /api/dashboard`** — assemble and return the `DashboardSnapshot` from real data;
+      swap `useDashboard`'s queryFn off the mock.
+- [ ] **Persist user decisions** (`POST /api/decisions`) — store the follow/watch/dismiss
+      log so historical user data can personalize future runs (e.g. weight agents the user
+      tends to trust; suppress calls they routinely dismiss).
+- [ ] **Grade predictions** — resolve each prediction against the realized market move to
+      populate accuracy + the predicted-vs-actual scatter.
+
+## 3. Feedback loop / learning (the README's feedback requirement)
 
 - [ ] **Outcome scoring** — after a recommendation's horizon elapses, fetch the realized
       move and compute return + **alpha vs a benchmark (SPY)**; store `was_correct` + a
@@ -26,7 +42,7 @@ the items below are the validated next steps, roughly in priority order.
 - [ ] **Learned aggregator** — replace the confidence-weighted vote with a meta-classifier
       once enough labeled history exists (the aggregation function is already isolated).
 
-## 3. Data sources (replace stubs)
+## 4. Data sources (replace stubs)
 
 - [ ] **Price / indicators** — Alpha Vantage or Finnhub free tier; compute indicators
       locally (`technicalindicators`) to dodge rate limits. Paid swap: Polygon / Alpaca.
@@ -34,20 +50,20 @@ the items below are the validated next steps, roughly in priority order.
 - [ ] Abstract each behind a provider interface in `backend/src/data/` so paid swaps are
       drop-in. Mind free-tier rate limits vs cron cadence × ticker count.
 
-## 4. Scope & strategies
+## 5. Scope & strategies
 
 - [ ] **Scope editor** in the UI (symbols / asset classes / strategies / horizon).
 - [ ] **Investor-persona strategies** (momentum, value, contrarian…) as a way to express
       user-defined strategy scope, biasing agent prompts.
 
-## 5. Scheduling & reliability
+## 6. Scheduling & reliability
 
 - [ ] **Durable jobs** — graduate from system cron to BullMQ + Redis for retries/backoff
       and to process the feedback queue.
 - [ ] **Checkpointing on** — attach the Postgres checkpointer to the graph so a failed
       scheduled run is recoverable mid-pipeline.
 
-## 6. Cost & latency
+## 7. Cost & latency
 
 - [ ] Confirm the deep/fast model split per node; bounded parallelism across symbols once
       provider rate limits are known.

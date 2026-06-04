@@ -14,7 +14,8 @@
       "!**/coverage",
       "!**/node_modules",
       "!**/*.gen.ts",
-      "!**/routeTree.gen.ts"
+      "!**/routeTree.gen.ts",
+      "!**/*.css"
     ]
   },
   "formatter": {

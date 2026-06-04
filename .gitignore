@@ -35,6 +35,9 @@ Thumbs.db
 !.vscode/extensions.json
 !.vscode/settings.json
 
+# Playwright MCP scratch (screenshots, console logs)
+.playwright-mcp/
+
 # Local data
 *.sqlite
 *.sqlite3
