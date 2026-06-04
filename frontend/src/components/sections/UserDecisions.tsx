@@ -6,6 +6,7 @@ import {
   relativeTime,
   trendTextClass,
 } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { Pill } from "../ui/Badges";
 import { Panel } from "../ui/Panel";
 
@@ -50,6 +51,7 @@ export function UserDecisions({ decisions }: { decisions: UserDecision[] }) {
       title="My Decisions"
       icon="🧾"
       subtitle="Your daily calls on the swarm's recommendations — this history personalizes future runs"
+      help={sectionHelp.decisions}
     >
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Decisions" value={`${total}`} hint="logged" />

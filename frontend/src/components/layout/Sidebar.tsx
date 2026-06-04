@@ -6,7 +6,8 @@ export type ViewId =
   | "analysis"
   | "journal"
   | "decisions"
-  | "news";
+  | "news"
+  | "learn";
 
 export const NAV: { id: ViewId; label: string; icon: string }[] = [
   { id: "today", label: "Today", icon: "🎯" },
@@ -17,6 +18,7 @@ export const NAV: { id: ViewId; label: string; icon: string }[] = [
   { id: "journal", label: "Swarm Journal", icon: "📓" },
   { id: "decisions", label: "My Decisions", icon: "🧾" },
   { id: "news", label: "News", icon: "📰" },
+  { id: "learn", label: "Learn", icon: "📚" },
 ];
 
 interface Props {

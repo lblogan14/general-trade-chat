@@ -1,4 +1,5 @@
 import type { Scope } from "@gtas/shared";
+import { Popover } from "../ui/Popover";
 
 interface Props {
   scope: Scope;
@@ -6,9 +7,19 @@ interface Props {
   agentMode: "stub" | "live";
   isRunning: boolean;
   onRun: () => void;
+  onStartTour: () => void;
+  onOpenLearn: () => void;
 }
 
-export function TopBar({ scope, generatedAt, agentMode, isRunning, onRun }: Props) {
+export function TopBar({
+  scope,
+  generatedAt,
+  agentMode,
+  isRunning,
+  onRun,
+  onStartTour,
+  onOpenLearn,
+}: Props) {
   const asOf = new Date(generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   return (
@@ -35,17 +46,59 @@ export function TopBar({ scope, generatedAt, agentMode, isRunning, onRun }: Prop
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onRun}
-          disabled={isRunning}
-          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-brand to-brand2 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-brand/30 transition hover:brightness-110 disabled:opacity-60"
-        >
-          <span aria-hidden className={isRunning ? "animate-spin" : ""}>
-            {isRunning ? "◌" : "▸"}
-          </span>
-          {isRunning ? "Running swarm…" : "Run swarm now"}
-        </button>
+        <div className="flex items-center gap-2">
+          <Popover
+            label="Help and learning resources"
+            align="right"
+            triggerClassName="inline-flex items-center gap-1.5 rounded-xl border border-edge bg-surface/80 px-3 py-2 text-sm font-medium text-fg-muted transition hover:border-brand/50 hover:text-fg"
+            trigger={
+              <>
+                <span aria-hidden>❔</span>New here?
+              </>
+            }
+          >
+            {(close) => (
+              <div>
+                <p className="mb-2 font-semibold text-fg">Learning resources</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    onStartTour();
+                  }}
+                  className="block w-full rounded-lg px-2 py-1.5 text-left text-sm text-fg-muted hover:bg-canvas/60 hover:text-fg"
+                >
+                  🧭 Take the 1-minute tour
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    onOpenLearn();
+                  }}
+                  className="block w-full rounded-lg px-2 py-1.5 text-left text-sm text-fg-muted hover:bg-canvas/60 hover:text-fg"
+                >
+                  📚 Open the glossary (Learn)
+                </button>
+                <p className="mt-2 border-t border-edge/60 pt-2 text-xs text-fg-subtle">
+                  Tip: tap any dotted word or “?” icon for a plain-English explanation.
+                </p>
+              </div>
+            )}
+          </Popover>
+
+          <button
+            type="button"
+            onClick={onRun}
+            disabled={isRunning}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-brand to-brand2 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-brand/30 transition hover:brightness-110 disabled:opacity-60"
+          >
+            <span aria-hidden className={isRunning ? "animate-spin" : ""}>
+              {isRunning ? "◌" : "▸"}
+            </span>
+            {isRunning ? "Running swarm…" : "Run swarm now"}
+          </button>
+        </div>
       </div>
     </header>
   );

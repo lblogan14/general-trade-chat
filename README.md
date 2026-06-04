@@ -43,6 +43,17 @@ The frontend is a dark, bento-grid control center with a sidebar view switcher:
 - **Swarm Journal** — what the swarm decided each day. **My Decisions** — the user's own follow/watch/dismiss calls and outcomes, which become historical user data for the feedback loop.
 - **News & Social** — sources behind the analysis, with sentiment tags and outbound links for verification.
 
+### Built for beginners
+
+The app is designed to help people with **no stock experience** understand the dashboard and the jargon, via a tiered "explain it to me" layer:
+
+- **Inline term tooltips** — jargon (P&L, alpha, conviction…) shows a dotted underline; click for a plain-English definition + everyday analogy + "why it matters", with a "Learn more" link.
+- **Per-section "?" icons** — every section explains, in ≤40 friendly words, what it is and how it helps you.
+- **Learn page** — a searchable glossary of 50+ terms grouped by topic, each with an analogy and "why it matters".
+- **First-run guided tour** — a short, dismissible walkthrough (re-launchable from the **"New here?"** help menu) that orients you across the key views.
+
+All copy is zero-jargon and grounded in beginner sources (Investopedia, Robinhood Learn, Investor.gov); help affordances follow the W3C/WCAG patterns (keyboard-operable buttons, Escape to close, no color-only cues).
+
 The dashboard is **frontend-first**: it renders from a deterministic mock generator
 (`frontend/src/mock/dashboard.ts`) that conforms to the `@gtas/shared` contract, so the
 backend paper-trading engine can drop in behind the same `DashboardSnapshot` shape later.

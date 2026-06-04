@@ -1,8 +1,10 @@
 import type { DailyAllowance, EquityPoint, PortfolioSummary } from "@gtas/shared";
+import type { ReactNode } from "react";
 import { formatCurrency, formatPct } from "../../lib/format";
 import { SEMANTIC } from "../../lib/palette";
 import { Sparkline } from "../charts/Sparkline";
 import { DeltaBadge } from "../ui/Badges";
+import { Term } from "../ui/Term";
 
 interface Props {
   summary: PortfolioSummary;
@@ -12,9 +14,9 @@ interface Props {
 }
 
 interface KpiCardProps {
-  label: string;
+  label: ReactNode;
   value: string;
-  children?: React.ReactNode;
+  children?: ReactNode;
   accent?: string;
 }
 
@@ -28,7 +30,7 @@ function KpiCard({ label, value, children, accent }: KpiCardProps) {
           aria-hidden
         />
       )}
-      <p className="text-xs font-medium uppercase tracking-wide text-fg-muted">{label}</p>
+      <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">{label}</div>
       <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-fg">{value}</p>
       <div className="mt-2">{children}</div>
     </div>
@@ -41,32 +43,48 @@ export function KpiStrip({ summary, allowance, equitySeries, avgConfidence }: Pr
 
   return (
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-      <KpiCard label="Today's P&L" value={formatCurrency(summary.dayPnl)} accent={SEMANTIC.brand}>
+      <KpiCard
+        label={
+          <>
+            Today's <Term id="pnl">P&L</Term>
+          </>
+        }
+        value={formatCurrency(summary.dayPnl)}
+        accent={SEMANTIC.brand}
+      >
         <DeltaBadge value={summary.dayPnlPct} pct />
       </KpiCard>
 
       <KpiCard
-        label="Portfolio Value"
+        label={<Term id="portfolio-value">Portfolio Value</Term>}
         value={formatCurrency(summary.equity)}
         accent={SEMANTIC.info}
       >
         <Sparkline data={equity} color={SEMANTIC.brand} height={28} />
       </KpiCard>
 
-      <KpiCard label="Win Rate" value={formatPct(summary.winRate)} accent={SEMANTIC.gain}>
-        <p className="text-xs text-fg-muted">
-          Total P&L <DeltaBadge value={summary.totalPnlPct} pct />
-        </p>
+      <KpiCard
+        label={<Term id="win-rate">Win Rate</Term>}
+        value={formatPct(summary.winRate)}
+        accent={SEMANTIC.gain}
+      >
+        <div className="text-xs text-fg-muted">
+          Total <Term id="pnl">P&L</Term> <DeltaBadge value={summary.totalPnlPct} pct />
+        </div>
       </KpiCard>
 
-      <KpiCard label="Avg Confidence" value={formatPct(avgConfidence)} accent={SEMANTIC.up}>
+      <KpiCard
+        label={<Term id="conviction">Avg Confidence</Term>}
+        value={formatPct(avgConfidence)}
+        accent={SEMANTIC.up}
+      >
         <p className="text-xs text-fg-muted">
           across {summary.openPositions} open position{summary.openPositions === 1 ? "" : "s"}
         </p>
       </KpiCard>
 
       <KpiCard
-        label="Daily Allowance"
+        label={<Term id="daily-allowance">Daily Allowance</Term>}
         value={formatCurrency(allowance.remaining)}
         accent={SEMANTIC.down}
       >

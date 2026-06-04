@@ -1,11 +1,13 @@
 import type { NewsItem, RecommendationRun, UserAction } from "@gtas/shared";
 import { useState } from "react";
 import { actionStyle, convictionPercent } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { AGENT_COLORS, AGENT_LABELS, confidenceColor } from "../../lib/palette";
 import { Meter } from "../charts/Meter";
 import { FeedbackButtons } from "../FeedbackButtons";
 import { DirectionTag, Pill } from "../ui/Badges";
 import { Panel } from "../ui/Panel";
+import { Term } from "../ui/Term";
 
 interface Props {
   run: RecommendationRun;
@@ -43,6 +45,7 @@ export function TodayRecommendation({ run, news, onLogDecision }: Props) {
       title="Today's Recommendation"
       icon="🎯"
       subtitle="Synthesized swarm verdict — drill in to see how we got here"
+      help={sectionHelp.today}
       className="lg:col-span-2"
     >
       {/* Symbol tabs */}
@@ -76,7 +79,7 @@ export function TodayRecommendation({ run, news, onLogDecision }: Props) {
         </div>
         <div className="w-40 shrink-0">
           <div className="flex justify-between text-xs text-fg-muted">
-            <span>Conviction</span>
+            <Term id="conviction">Conviction</Term>
             <span className="font-mono text-fg">{convictionPercent(rec.conviction)}%</span>
           </div>
           <div className="mt-1">

@@ -1,10 +1,12 @@
 import type { EquityPoint, PortfolioSummary, Position } from "@gtas/shared";
 import { useState } from "react";
 import { formatCurrency, formatSignedPct } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { SEMANTIC } from "../../lib/palette";
 import { AreaChart } from "../charts/AreaChart";
 import { DeltaBadge, Pill } from "../ui/Badges";
 import { Panel } from "../ui/Panel";
+import { Term } from "../ui/Term";
 
 interface Props {
   summary: PortfolioSummary;
@@ -33,6 +35,7 @@ export function Performance({ summary, equitySeries, positions }: Props) {
       title="Performance"
       icon="📈"
       subtitle="Paper-trading equity vs benchmark"
+      help={sectionHelp.performance}
       className="lg:col-span-2"
       action={
         <div className="flex gap-1 rounded-lg bg-raised/60 p-0.5">
@@ -61,7 +64,7 @@ export function Performance({ summary, equitySeries, positions }: Props) {
         {summary.alphaPct !== undefined && (
           <div className="flex items-center gap-1.5 text-xs text-fg-muted">
             <span className="inline-block h-0.5 w-4 border-t border-dashed border-fg-subtle" />
-            benchmark · alpha
+            <Term id="benchmark">benchmark</Term> · <Term id="alpha">alpha</Term>
             <span className={summary.alphaPct >= 0 ? "text-gain" : "text-loss"}>
               {formatSignedPct(summary.alphaPct)}
             </span>

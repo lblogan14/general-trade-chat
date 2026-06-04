@@ -6,11 +6,13 @@ import { AgentSwarm } from "./components/sections/AgentSwarm";
 import { DataAnalysis } from "./components/sections/DataAnalysis";
 import { DecisionJournal } from "./components/sections/DecisionJournal";
 import { KpiStrip } from "./components/sections/KpiStrip";
+import { Learn } from "./components/sections/Learn";
 import { NewsFeed } from "./components/sections/NewsFeed";
 import { Performance } from "./components/sections/Performance";
 import { Predictions } from "./components/sections/Predictions";
 import { TodayRecommendation } from "./components/sections/TodayRecommendation";
 import { UserDecisions } from "./components/sections/UserDecisions";
+import { Tour } from "./components/Tour";
 import { DashboardSkeleton } from "./components/ui/Skeleton";
 import { useDashboard } from "./lib/useDashboard";
 import { useHashView } from "./lib/useHashView";
@@ -20,7 +22,24 @@ export function App() {
   const [view, navigate] = useHashView();
   // Decisions the user logs this session, prepended to the mock history.
   const [logged, setLogged] = useState<UserDecision[]>([]);
+  // Show the orientation tour on first visit (dismissible; re-launch from Help).
+  const [tourOpen, setTourOpen] = useState(() => {
+    try {
+      return !localStorage.getItem("gtas_tour_seen");
+    } catch {
+      return false;
+    }
+  });
   const { data, isLoading, isFetching } = useDashboard(seed);
+
+  function closeTour() {
+    setTourOpen(false);
+    try {
+      localStorage.setItem("gtas_tour_seen", "1");
+    } catch {
+      // ignore (private mode etc.)
+    }
+  }
 
   function logDecision(symbol: string, userAction: UserAction, note?: string) {
     if (!data) return;
@@ -104,6 +123,8 @@ export function App() {
         return <UserDecisions decisions={allUserDecisions} />;
       case "news":
         return <NewsFeed news={data.news} />;
+      case "learn":
+        return <Learn />;
       default:
         return null;
     }
@@ -127,6 +148,8 @@ export function App() {
           agentMode="stub"
           isRunning={isFetching}
           onRun={() => setSeed((s) => s + 1)}
+          onStartTour={() => setTourOpen(true)}
+          onOpenLearn={() => navigate("learn")}
         />
 
         <main className="flex-1 space-y-4 p-5">
@@ -137,6 +160,8 @@ export function App() {
           </footer>
         </main>
       </div>
+
+      <Tour open={tourOpen} onClose={closeTour} onNavigate={navigate} />
     </div>
   );
 }

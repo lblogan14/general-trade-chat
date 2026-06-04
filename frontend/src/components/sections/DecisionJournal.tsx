@@ -1,5 +1,6 @@
 import type { DecisionEntry } from "@gtas/shared";
 import { actionStyle, formatCurrency, relativeTime } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { DeltaBadge, Pill, StatusBadge } from "../ui/Badges";
 import { Panel } from "../ui/Panel";
 
@@ -7,9 +8,10 @@ export function DecisionJournal({ decisions }: { decisions: DecisionEntry[] }) {
   return (
     <Panel
       id="journal"
-      title="Decision Journal"
+      title="Swarm Journal"
       icon="📓"
       subtitle="What the swarm decided, when, and why"
+      help={sectionHelp.journal}
       className="lg:col-span-2"
     >
       <ol className="relative space-y-3 border-l border-edge/60 pl-4">

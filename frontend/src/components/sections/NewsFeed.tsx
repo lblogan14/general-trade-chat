@@ -1,6 +1,7 @@
 import type { NewsItem } from "@gtas/shared";
 import { useState } from "react";
 import { relativeTime } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { AGENT_LABELS, SENTIMENT_BADGE } from "../../lib/palette";
 import { Pill } from "../ui/Badges";
 import { Panel } from "../ui/Panel";
@@ -25,6 +26,7 @@ export function NewsFeed({ news }: { news: NewsItem[] }) {
       title="News & Social"
       icon="📰"
       subtitle="Sources behind today's analysis — verify every claim"
+      help={sectionHelp.news}
       className="lg:row-span-2"
       action={
         <div className="flex gap-1 rounded-lg bg-raised/60 p-0.5">

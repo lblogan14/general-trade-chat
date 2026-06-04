@@ -1,0 +1,118 @@
+import { useEffect, useState } from "react";
+import type { ViewId } from "./layout/Sidebar";
+
+interface Step {
+  view: ViewId;
+  title: string;
+  body: string;
+}
+
+const STEPS: Step[] = [
+  {
+    view: "today",
+    title: "👋 Welcome to your trading desk",
+    body: "A team of AI analysts studies the market and boils it down to one clear suggestion per stock. Everything here uses pretend money, so you can explore with zero risk.",
+  },
+  {
+    view: "today",
+    title: "🎯 Today's recommendation",
+    body: "The big card shows the call (Buy / Hold / Sell) and how confident the AI is. See a word with a dotted underline, or a “?” on a section? Tap it for a plain-English explanation.",
+  },
+  {
+    view: "performance",
+    title: "📈 How you're doing",
+    body: "This tracks how your pretend money would have grown versus simply buying the whole market (the dashed line). Staying above it means you're “beating the market.”",
+  },
+  {
+    view: "decisions",
+    title: "🧾 Your decisions",
+    body: "Log what you'd actually do — follow, watch, or dismiss — with an optional note. Over time the app learns your style from this history.",
+  },
+  {
+    view: "learn",
+    title: "📚 Never get stuck on jargon",
+    body: "The Learn page explains every term with a simple analogy. That's it — you're ready. Remember: practice money, real lessons. Have fun!",
+  },
+];
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  onNavigate: (view: ViewId) => void;
+}
+
+/**
+ * Opt-in, ≤5-step orientation tour. Each step switches the dashboard to the
+ * relevant view and explains it in plain language. Always dismissible; shows
+ * progress. (Research: linear forced tours get skipped — this one is short and
+ * skippable, and re-launchable from the Help menu.)
+ */
+export function Tour({ open, onClose, onNavigate }: Props) {
+  const [step, setStep] = useState(0);
+
+  // Drive the dashboard to the step's view whenever the step changes.
+  useEffect(() => {
+    if (open) onNavigate(STEPS[step]?.view ?? "today");
+  }, [open, step, onNavigate]);
+
+  // Reset to the first step each time the tour opens.
+  useEffect(() => {
+    if (open) setStep(0);
+  }, [open]);
+
+  if (!open) return null;
+  const current = STEPS[step];
+  if (!current) return null;
+  const isLast = step === STEPS.length - 1;
+
+  return (
+    <div
+      className="fixed inset-x-0 bottom-0 z-50 flex justify-center p-4"
+      role="dialog"
+      aria-label="Guided tour"
+    >
+      <div className="w-full max-w-lg rounded-2xl border border-brand/40 bg-raised/95 p-5 shadow-2xl shadow-black/60 backdrop-blur">
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="text-base font-semibold text-fg">{current.title}</h2>
+          <button type="button" onClick={onClose} className="text-xs text-fg-subtle hover:text-fg">
+            Skip ✕
+          </button>
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-fg-muted">{current.body}</p>
+
+        <div className="mt-4 flex items-center justify-between">
+          <div className="flex gap-1.5" aria-hidden>
+            {STEPS.map((s, i) => (
+              <span
+                key={s.title}
+                className={`h-1.5 rounded-full transition-all ${
+                  i === step ? "w-5 bg-brand" : "w-1.5 bg-edge"
+                }`}
+              />
+            ))}
+          </div>
+          <div className="flex gap-2">
+            {step > 0 && (
+              <button
+                type="button"
+                onClick={() => setStep((s) => s - 1)}
+                className="rounded-lg px-3 py-1.5 text-sm text-fg-muted hover:bg-canvas/60"
+              >
+                Back
+              </button>
+            )}
+            <button
+              type="button"
+              // biome-ignore lint/a11y/noAutofocus: focus the primary tour action for keyboard users
+              autoFocus
+              onClick={() => (isLast ? onClose() : setStep((s) => s + 1))}
+              className="rounded-lg bg-gradient-to-br from-brand to-brand2 px-4 py-1.5 text-sm font-semibold text-white"
+            >
+              {isLast ? "Got it" : "Next"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

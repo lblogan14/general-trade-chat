@@ -1,5 +1,6 @@
 import type { Prediction, PredictionStats } from "@gtas/shared";
 import { formatPct, formatSignedPct } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { AGENT_COLORS, AGENT_LABELS } from "../../lib/palette";
 import { Meter } from "../charts/Meter";
 import { Scatter, type ScatterPoint } from "../charts/Scatter";
@@ -28,6 +29,7 @@ export function Predictions({ stats, predictions }: Props) {
       title="Predictions Tracker"
       icon="🎲"
       subtitle="Predicted vs actual, graded against the market"
+      help={sectionHelp.predictions}
       className="lg:col-span-2"
     >
       <div className="grid gap-4 sm:grid-cols-2">

@@ -1,5 +1,6 @@
 import type { AgentKind, PredictionStats, RecommendationRun } from "@gtas/shared";
 import { formatPct } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { AGENT_COLORS, AGENT_LABELS, confidenceColor } from "../../lib/palette";
 import { Meter } from "../charts/Meter";
 import { DirectionTag, Pill } from "../ui/Badges";
@@ -22,6 +23,7 @@ export function AgentSwarm({ run, stats }: Props) {
       title="Agent Swarm"
       icon="🧠"
       subtitle="Each specialist's current stance & track record"
+      help={sectionHelp.agents}
     >
       <div className="space-y-3">
         {agents.map((agent) => {

@@ -1,5 +1,6 @@
 import type { NewsItem, Position } from "@gtas/shared";
 import { formatPct } from "../../lib/format";
+import { sectionHelp } from "../../lib/help";
 import { CATEGORICAL, SENTIMENT_HEX } from "../../lib/palette";
 import { Donut } from "../charts/Donut";
 import { Panel } from "../ui/Panel";
@@ -32,6 +33,7 @@ export function DataAnalysis({ positions, news }: Props) {
       title="Data Analysis"
       icon="🔬"
       subtitle="Allocation & aggregate sentiment"
+      help={sectionHelp.analysis}
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col items-center">

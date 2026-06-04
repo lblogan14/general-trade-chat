@@ -55,7 +55,7 @@ export function Scatter({ points, domain = 0.1, size = 220 }: Props) {
       />
       {points.map((p) => (
         <circle
-          key={p.label}
+          key={`${p.label}-${p.predicted}-${p.actual}`}
           cx={toX(p.predicted)}
           cy={toY(p.actual)}
           r={5}
