@@ -1,5 +1,7 @@
 export type ViewId =
   | "today"
+  | "watchlist"
+  | "market"
   | "agents"
   | "performance"
   | "predictions"
@@ -11,6 +13,8 @@ export type ViewId =
 
 export const NAV: { id: ViewId; label: string; icon: string }[] = [
   { id: "today", label: "Today", icon: "🎯" },
+  { id: "watchlist", label: "Watchlist", icon: "📋" },
+  { id: "market", label: "Market Data", icon: "📊" },
   { id: "agents", label: "Agents", icon: "🧠" },
   { id: "performance", label: "Performance", icon: "📈" },
   { id: "predictions", label: "Predictions", icon: "🎲" },

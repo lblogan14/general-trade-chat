@@ -2,9 +2,12 @@ import { z } from "zod";
 import { recommendationRunSchema } from "./recommendation.js";
 import { scopeSchema } from "./scope.js";
 
-/** POST /api/runs — trigger a swarm run on demand. */
+/**
+ * POST /api/runs — trigger a swarm run on demand. `scope` is optional: when
+ * omitted, the backend builds the scope from the saved preference pool.
+ */
 export const triggerRunInputSchema = z.object({
-  scope: scopeSchema,
+  scope: scopeSchema.optional(),
 });
 export type TriggerRunInput = z.infer<typeof triggerRunInputSchema>;
 

@@ -23,19 +23,33 @@ export function Term({ id, children }: { id: string; children?: ReactNode }) {
       triggerClassName="cursor-help underline decoration-dotted decoration-fg-subtle underline-offset-2 transition hover:decoration-brand"
       trigger={<span>{text}</span>}
     >
-      <p className="font-semibold text-fg">{entry.term}</p>
-      <p className="mt-1 text-fg-muted">{entry.short}</p>
-      <p className="mt-2 text-xs text-fg-muted">
-        <span aria-hidden>💡 </span>
-        {entry.analogy}
-      </p>
-      <p className="mt-1.5 text-xs text-fg-subtle">Why it matters: {entry.why}</p>
-      <a
-        href="#learn"
-        className="mt-2 inline-block text-xs font-semibold text-info hover:underline"
-      >
-        Learn more →
-      </a>
+      {(close) => (
+        <>
+          <p className="font-semibold text-fg">{entry.term}</p>
+          <p className="mt-1 text-fg-muted">{entry.short}</p>
+          <p className="mt-2 text-xs text-fg-muted">
+            <span aria-hidden>💡 </span>
+            {entry.analogy}
+          </p>
+          <p className="mt-1.5 text-xs text-fg-subtle">Why it matters: {entry.why}</p>
+          <button
+            type="button"
+            onClick={() => {
+              // Tell the Learn page which entry to scroll to + highlight, then go.
+              try {
+                sessionStorage.setItem("gtas_learn_term", entry.id);
+              } catch {
+                // ignore (private mode)
+              }
+              close();
+              window.location.hash = "learn";
+            }}
+            className="mt-2 inline-block text-xs font-semibold text-info hover:underline"
+          >
+            Learn more →
+          </button>
+        </>
+      )}
     </Popover>
   );
 }

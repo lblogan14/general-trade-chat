@@ -27,7 +27,13 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
   );
 }
 
-export function UserDecisions({ decisions }: { decisions: UserDecision[] }) {
+export function UserDecisions({
+  decisions,
+  now = Date.now(),
+}: {
+  decisions: UserDecision[];
+  now?: number;
+}) {
   const total = decisions.length;
   const acted = decisions.filter((d) => d.userAction === "followed" || d.userAction === "adjusted");
   const followRate = total ? acted.length / total : 0;
@@ -100,7 +106,9 @@ export function UserDecisions({ decisions }: { decisions: UserDecision[] }) {
                           {d.outcome === "win" ? "✓" : "✕"}
                         </span>
                       ) : (
-                        <span className="text-xs text-fg-subtle">{relativeTime(d.timestamp)}</span>
+                        <span className="text-xs text-fg-subtle">
+                          {relativeTime(d.timestamp, now)}
+                        </span>
                       )}
                     </span>
                   </div>

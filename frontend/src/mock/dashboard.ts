@@ -11,6 +11,7 @@ import {
   type NewsItem,
   type Position,
   type Prediction,
+  type Quote,
   type Recommendation,
   type RecommendationRun,
   type Scope,
@@ -143,6 +144,8 @@ export function generateDashboard(
   seed = 1,
   now = Date.now(),
   realRun?: RecommendationRun,
+  quotes?: Map<string, Quote>,
+  realNews?: NewsItem[],
 ): DashboardSnapshot {
   // Seed from the real run id when present so the simulation is stable per run.
   const baseSeed = realRun ? hashString(realRun.id) : seed * 2654435761;
@@ -216,13 +219,38 @@ export function generateDashboard(
   const instruments = scope.symbols.map(instrumentFor);
   const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)] as T;
 
-  // --- Open simulated positions (long-only; from buy/accumulate calls) -------
+  // --- Open positions (long-only; from buy/accumulate calls). Uses REAL quotes
+  // when available (entry = today's open, current = live price → real P&L);
+  // otherwise simulated. ------------------------------------------------------
   const longRecs = recommendations.filter((r) => r.action === "buy" || r.action === "accumulate");
+  const slots = Math.min(longRecs.length, 3) || 1;
+  let portfolioDayPnl = 0;
   const positions: Position[] = longRecs.slice(0, 3).map((rec) => {
+    const q = quotes?.get(rec.symbol);
+    if (q && q.price > 0) {
+      const entry = q.open > 0 ? q.open : q.prevClose > 0 ? q.prevClose : q.price;
+      const qty = Math.max(1, Math.round(ALLOWANCE_LIMIT / slots / entry));
+      portfolioDayPnl += qty * q.change; // real today's P&L for this position
+      return {
+        id: uuid(rand),
+        symbol: rec.symbol,
+        quantity: qty,
+        avgEntryPrice: round2(entry),
+        currentPrice: round2(q.price),
+        marketValue: round2(qty * q.price),
+        unrealizedPnl: round2(qty * (q.price - entry)),
+        unrealizedPnlPct: round2((q.price - entry) / entry),
+        openedFromAction: rec.action,
+        openedAt: nowIso,
+        runId,
+      };
+    }
+    // Simulated fallback (no live quote for this symbol).
     const inst = instrumentFor(rec.symbol);
     const qty = Math.max(1, Math.round((5000 + rand() * 7000) / inst.price));
     const entry = round2(inst.price * (1 - (rand() - 0.5) * 0.06));
     const current = inst.price;
+    portfolioDayPnl += qty * (current - entry);
     return {
       id: uuid(rand),
       symbol: inst.symbol,
@@ -238,8 +266,12 @@ export function generateDashboard(
     };
   });
 
-  // --- 30-day equity curve with a benchmark ----------------------------------
-  const equitySeries: EquityPoint[] = [];
+  const totalUnrealized = round2(positions.reduce((s, p) => s + p.unrealizedPnl, 0));
+  const realEquity = round2(START_EQUITY + totalUnrealized);
+
+  // --- 30-day equity curve (illustrative paper-trading path, scaled to end at
+  // the real current equity) with a benchmark. -------------------------------
+  const rawSeries: { date: string; equity: number; realized: number; bench: number }[] = [];
   let equity = START_EQUITY;
   let bench = START_EQUITY;
   let realized = 0;
@@ -247,19 +279,29 @@ export function generateDashboard(
     equity *= 1 + (rand() - 0.46) * 0.018;
     bench *= 1 + (rand() - 0.48) * 0.012;
     realized += (rand() - 0.4) * 320;
-    equitySeries.push({
+    rawSeries.push({
       date: new Date(now - i * DAY_MS).toISOString().slice(0, 10),
-      equity: round2(equity),
-      realizedPnl: round2(realized),
-      unrealizedPnl: round2(equity - START_EQUITY - realized),
-      benchmarkEquity: round2(bench),
+      equity,
+      realized,
+      bench,
     });
   }
+  const rawLast = rawSeries.at(-1)?.equity ?? START_EQUITY;
+  const scale = rawLast ? realEquity / rawLast : 1;
+  const equitySeries: EquityPoint[] = rawSeries.map((p) => ({
+    date: p.date,
+    equity: round2(p.equity * scale),
+    realizedPnl: round2(p.realized),
+    unrealizedPnl: round2(p.equity * scale - START_EQUITY - p.realized),
+    benchmarkEquity: round2(p.bench * scale),
+  }));
   const last = equitySeries.at(-1) as EquityPoint;
-  const prev = equitySeries.at(-2) as EquityPoint;
 
   const allowanceUsed = round2(
-    positions.reduce((s, p) => s + p.quantity * p.avgEntryPrice, 0) % ALLOWANCE_LIMIT,
+    Math.min(
+      positions.reduce((s, p) => s + p.quantity * p.avgEntryPrice, 0),
+      ALLOWANCE_LIMIT,
+    ),
   );
 
   // --- Predictions (stats derived from the generated data — no contradiction) -
@@ -347,38 +389,44 @@ export function generateDashboard(
     };
   });
 
-  // --- News & social feed (sentiment matches the headline) -------------------
-  const news: NewsItem[] = Array.from({ length: 8 }, (_, i) => {
-    const inst = pick(instruments);
-    const src = NEWS_SOURCES[i % NEWS_SOURCES.length] as (typeof NEWS_SOURCES)[number];
-    const headline = HEADLINES[i % HEADLINES.length] as (typeof HEADLINES)[number];
-    return {
-      id: uuid(rand),
-      kind: src.kind,
-      title: headline.text.replace("{sym}", inst.symbol),
-      url: src.url,
-      source: src.source,
-      publishedAt: new Date(now - i * 5_400_000).toISOString(),
-      symbols: [inst.symbol],
-      sentimentScore: sentimentScore(headline.sentiment, rand),
-      sentiment: headline.sentiment,
-      summary: undefined,
-      surfacedBy: pick(AGENTS),
-    };
-  });
+  // --- News & social feed. REAL Finnhub articles when available; otherwise a
+  // simulated feed (sentiment paired with the headline). ----------------------
+  const news: NewsItem[] =
+    realNews && realNews.length > 0
+      ? realNews
+      : Array.from({ length: 8 }, (_, i) => {
+          const inst = pick(instruments);
+          const src = NEWS_SOURCES[i % NEWS_SOURCES.length] as (typeof NEWS_SOURCES)[number];
+          const headline = HEADLINES[i % HEADLINES.length] as (typeof HEADLINES)[number];
+          return {
+            id: uuid(rand),
+            kind: src.kind,
+            title: headline.text.replace("{sym}", inst.symbol),
+            url: src.url,
+            source: src.source,
+            publishedAt: new Date(now - i * 5_400_000).toISOString(),
+            symbols: [inst.symbol],
+            sentimentScore: sentimentScore(headline.sentiment, rand),
+            sentiment: headline.sentiment,
+            summary: undefined,
+            surfacedBy: pick(AGENTS),
+          };
+        });
 
   return {
     generatedAt: nowIso,
     summary: {
-      equity: last.equity,
-      cashAvailable: round2(last.equity - positions.reduce((s, p) => s + p.marketValue, 0)),
-      totalPnl: round2(last.equity - START_EQUITY),
-      totalPnlPct: round2((last.equity - START_EQUITY) / START_EQUITY),
-      dayPnl: round2(last.equity - prev.equity),
-      dayPnlPct: round2((last.equity - prev.equity) / prev.equity),
-      winRate: round2(0.58 + (baseSeed % 5) * 0.03),
+      equity: realEquity,
+      cashAvailable: round2(realEquity - positions.reduce((s, p) => s + p.marketValue, 0)),
+      totalPnl: totalUnrealized,
+      totalPnlPct: round2(totalUnrealized / START_EQUITY),
+      dayPnl: round2(portfolioDayPnl),
+      dayPnlPct: realEquity ? round2(portfolioDayPnl / realEquity) : 0,
+      winRate: positions.length
+        ? round2(positions.filter((p) => p.unrealizedPnl > 0).length / positions.length)
+        : round2(0.58 + (baseSeed % 5) * 0.03),
       openPositions: positions.length,
-      alphaPct: round2((last.equity - (last.benchmarkEquity ?? last.equity)) / START_EQUITY),
+      alphaPct: round2((realEquity - (last.benchmarkEquity ?? realEquity)) / START_EQUITY),
     },
     allowance: {
       date: new Date(now).toISOString().slice(0, 10),

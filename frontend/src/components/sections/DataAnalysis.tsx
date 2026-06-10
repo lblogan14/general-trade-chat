@@ -55,7 +55,11 @@ export function DataAnalysis({ positions, news }: Props) {
           <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-muted">
             News sentiment ({news.length} items)
           </h4>
-          <div className="flex h-3 w-full overflow-hidden rounded-full">
+          <div
+            className="flex h-3 w-full overflow-hidden rounded-full"
+            role="img"
+            aria-label={`News sentiment: ${sentiments.map((s) => `${s.value} ${s.label}`).join(", ")}`}
+          >
             {sentiments.map(
               (s) =>
                 s.value > 0 && (

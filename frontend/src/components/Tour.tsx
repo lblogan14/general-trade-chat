@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ViewId } from "./layout/Sidebar";
+
+const FOCUSABLE = 'a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 interface Step {
   view: ViewId;
@@ -49,6 +51,8 @@ interface Props {
  */
 export function Tour({ open, onClose, onNavigate }: Props) {
   const [step, setStep] = useState(0);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   // Drive the dashboard to the step's view whenever the step changes.
   useEffect(() => {
@@ -60,6 +64,40 @@ export function Tour({ open, onClose, onNavigate }: Props) {
     if (open) setStep(0);
   }, [open]);
 
+  // Modal focus management: remember focus, trap Tab, Escape to close, restore.
+  useEffect(() => {
+    if (!open) return;
+    restoreFocusRef.current = document.activeElement as HTMLElement;
+    const card = cardRef.current;
+    // Focus the primary action (the last focusable: Next / Got it).
+    const items = card ? Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE)) : [];
+    (items.at(-1) ?? card)?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !card) return;
+      const items = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE));
+      if (items.length === 0) return;
+      const firstItem = items[0] as HTMLElement;
+      const lastItem = items[items.length - 1] as HTMLElement;
+      if (e.shiftKey && document.activeElement === firstItem) {
+        e.preventDefault();
+        lastItem.focus();
+      } else if (!e.shiftKey && document.activeElement === lastItem) {
+        e.preventDefault();
+        firstItem.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      restoreFocusRef.current?.focus?.();
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
   const current = STEPS[step];
   if (!current) return null;
@@ -67,11 +105,15 @@ export function Tour({ open, onClose, onNavigate }: Props) {
 
   return (
     <div
-      className="fixed inset-x-0 bottom-0 z-50 flex justify-center p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 backdrop-blur-sm"
       role="dialog"
+      aria-modal="true"
       aria-label="Guided tour"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-brand/40 bg-raised/95 p-5 shadow-2xl shadow-black/60 backdrop-blur">
+      <div
+        ref={cardRef}
+        className="mb-2 w-full max-w-lg rounded-2xl border border-brand/40 bg-raised p-5 shadow-2xl shadow-black/60"
+      >
         <div className="flex items-start justify-between gap-3">
           <h2 className="text-base font-semibold text-fg">{current.title}</h2>
           <button type="button" onClick={onClose} className="text-xs text-fg-subtle hover:text-fg">
@@ -103,8 +145,6 @@ export function Tour({ open, onClose, onNavigate }: Props) {
             )}
             <button
               type="button"
-              // biome-ignore lint/a11y/noAutofocus: focus the primary tour action for keyboard users
-              autoFocus
               onClick={() => (isLast ? onClose() : setStep((s) => s + 1))}
               className="rounded-lg bg-gradient-to-br from-brand to-brand2 px-4 py-1.5 text-sm font-semibold text-white"
             >

@@ -1,4 +1,4 @@
-import type { DashboardSnapshot } from "@gtas/shared";
+import type { DashboardSnapshot, Quote } from "@gtas/shared";
 import { useQuery } from "@tanstack/react-query";
 import { generateDashboard } from "../mock/dashboard";
 import { api } from "./api";
@@ -17,7 +17,14 @@ export function useDashboard(seed: number) {
       try {
         const { runs } = await api.listRuns();
         const realRun = runs.find((r) => r.recommendations.length > 0);
-        return generateDashboard(seed, Date.now(), realRun);
+        const symbols = realRun?.scope.symbols ?? [];
+        // Fetch real quotes + news in parallel; each fails soft to empty.
+        const [quotesRes, newsRes] = await Promise.all([
+          symbols.length ? api.getQuotes(symbols).catch(() => ({ quotes: [] })) : { quotes: [] },
+          symbols.length ? api.getNews(symbols).catch(() => ({ news: [] })) : { news: [] },
+        ]);
+        const quotes = new Map<string, Quote>(quotesRes.quotes.map((q) => [q.symbol, q]));
+        return generateDashboard(seed, Date.now(), realRun, quotes, newsRes.news);
       } catch {
         // Backend unreachable → offline demo data.
         return generateDashboard(seed);

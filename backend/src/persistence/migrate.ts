@@ -41,9 +41,31 @@ CREATE TABLE IF NOT EXISTS feedback (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS pool (
+  id          text PRIMARY KEY,
+  pinned      jsonb NOT NULL DEFAULT '[]'::jsonb,
+  fields      jsonb NOT NULL DEFAULT '[]'::jsonb,
+  discovered  jsonb NOT NULL DEFAULT '[]'::jsonb,
+  max_symbols integer NOT NULL DEFAULT 15,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS candles (
+  symbol     text NOT NULL,
+  date       text NOT NULL,
+  open       real NOT NULL,
+  high       real NOT NULL,
+  low        real NOT NULL,
+  close      real NOT NULL,
+  volume     real NOT NULL DEFAULT 0,
+  fetched_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (symbol, date)
+);
+
 CREATE INDEX IF NOT EXISTS recommendations_run_id_idx ON recommendations(run_id);
 CREATE INDEX IF NOT EXISTS feedback_run_id_idx ON feedback(run_id);
 CREATE INDEX IF NOT EXISTS runs_created_at_idx ON runs(created_at DESC);
+CREATE INDEX IF NOT EXISTS candles_symbol_date_idx ON candles(symbol, date DESC);
 `;
 
 async function main(): Promise<void> {

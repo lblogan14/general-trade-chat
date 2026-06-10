@@ -9,6 +9,7 @@ interface Props {
   onRun: () => void;
   onStartTour: () => void;
   onOpenLearn: () => void;
+  onMenuToggle: () => void;
 }
 
 export function TopBar({
@@ -19,30 +20,41 @@ export function TopBar({
   onRun,
   onStartTour,
   onOpenLearn,
+  onMenuToggle,
 }: Props) {
   const asOf = new Date(generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   return (
     <header className="sticky top-0 z-10 border-b border-edge/60 bg-canvas/80 backdrop-blur-md">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-        <div>
-          <h1 className="text-lg font-semibold text-fg">Trading Agent Swarm — Control Center</h1>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-            <span className="flex items-center gap-1">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-gain" /> as of {asOf}
-            </span>
-            <span aria-hidden>·</span>
-            <span className="rounded bg-raised/70 px-1.5 py-0.5 font-mono">
-              {agentMode === "stub" ? "demo data" : "live"}
-            </span>
-            <span aria-hidden>·</span>
-            <span className="flex flex-wrap gap-1">
-              {scope.symbols.map((s) => (
-                <span key={s} className="rounded bg-raised/70 px-1.5 py-0.5 font-mono">
-                  {s}
-                </span>
-              ))}
-            </span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onMenuToggle}
+            aria-label="Open navigation"
+            className="rounded-lg border border-edge bg-surface/80 px-2.5 py-1.5 text-fg-muted hover:text-fg lg:hidden"
+          >
+            ☰
+          </button>
+          <div>
+            <h1 className="text-lg font-semibold text-fg">Trading Agent Swarm — Control Center</h1>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+              <span className="flex items-center gap-1">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-gain" /> as of {asOf}
+              </span>
+              <span aria-hidden>·</span>
+              <span className="rounded bg-raised/70 px-1.5 py-0.5 font-mono">
+                {agentMode === "stub" ? "demo data" : "live"}
+              </span>
+              <span aria-hidden>·</span>
+              <span className="flex flex-wrap gap-1">
+                {scope.symbols.map((s) => (
+                  <span key={s} className="rounded bg-raised/70 px-1.5 py-0.5 font-mono">
+                    {s}
+                  </span>
+                ))}
+              </span>
+            </div>
           </div>
         </div>
 

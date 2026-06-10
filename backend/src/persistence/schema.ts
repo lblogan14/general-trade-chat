@@ -1,5 +1,22 @@
-import type { AgentSignal, RunStatus, Scope } from "@gtas/shared";
-import { index, jsonb, pgTable, real, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import type {
+  AgentSignal,
+  DiscoveredSymbol,
+  PinnedSymbol,
+  PreferredField,
+  RunStatus,
+  Scope,
+} from "@gtas/shared";
+import {
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  real,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 /** One swarm run over a scope. */
 export const runs = pgTable(
@@ -46,6 +63,42 @@ export const feedback = pgTable("feedback", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * The user preference pool. A single global row (this is a single-user app);
+ * `id` is the fixed singleton key. The two curated halves (`pinned`, `fields`)
+ * and the discovery output (`discovered`) are stored as JSON for simplicity —
+ * the shared Zod schemas are the contract of record.
+ */
+export const pool = pgTable("pool", {
+  id: text("id").primaryKey(),
+  pinned: jsonb("pinned").$type<PinnedSymbol[]>().notNull().default([]),
+  fields: jsonb("fields").$type<PreferredField[]>().notNull().default([]),
+  discovered: jsonb("discovered").$type<DiscoveredSymbol[]>().notNull().default([]),
+  maxSymbols: integer("max_symbols").notNull().default(15),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Daily OHLCV candles, cached so we refresh at most once/day per symbol and stay
+ * within Alpha Vantage's tight free-tier quota. Composite (symbol, date) key.
+ */
+export const candles = pgTable(
+  "candles",
+  {
+    symbol: text("symbol").notNull(),
+    date: text("date").notNull(),
+    open: real("open").notNull(),
+    high: real("high").notNull(),
+    low: real("low").notNull(),
+    close: real("close").notNull(),
+    volume: real("volume").notNull().default(0),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.date] })],
+);
+
 export type RunRow = typeof runs.$inferSelect;
 export type RecommendationRow = typeof recommendations.$inferSelect;
 export type FeedbackRow = typeof feedback.$inferSelect;
+export type PoolRow = typeof pool.$inferSelect;
+export type CandleRow = typeof candles.$inferSelect;

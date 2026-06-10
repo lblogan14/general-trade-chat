@@ -16,7 +16,7 @@ function hostOf(url: string): string {
   }
 }
 
-export function NewsFeed({ news }: { news: NewsItem[] }) {
+export function NewsFeed({ news, now = Date.now() }: { news: NewsItem[]; now?: number }) {
   const [filter, setFilter] = useState<Filter>("all");
   const items = news.filter((n) => filter === "all" || n.kind === filter);
 
@@ -56,7 +56,7 @@ export function NewsFeed({ news }: { news: NewsItem[] }) {
                 <span aria-hidden>{n.kind === "social" ? "💬" : "📄"}</span>
                 <span className="font-medium text-fg">{n.source}</span>
                 <span aria-hidden>·</span>
-                <span>{relativeTime(n.publishedAt)}</span>
+                <span>{relativeTime(n.publishedAt, now)}</span>
               </span>
               <Pill className={SENTIMENT_BADGE[n.sentiment]}>
                 {n.sentiment === "bullish" ? "▲" : n.sentiment === "bearish" ? "▼" : "▬"}

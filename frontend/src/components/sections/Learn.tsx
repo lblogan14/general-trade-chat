@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CATEGORY_ORDER, type GlossaryCategory, glossaryList } from "../../lib/glossary";
 import { Panel } from "../ui/Panel";
 
@@ -9,7 +9,28 @@ import { Panel } from "../ui/Panel";
  */
 export function Learn() {
   const [query, setQuery] = useState("");
+  const [highlighted, setHighlighted] = useState<string | null>(null);
   const all = glossaryList();
+
+  // Deep-link from a term's "Learn more →": scroll to and highlight the entry.
+  useEffect(() => {
+    let target: string | null = null;
+    try {
+      target = sessionStorage.getItem("gtas_learn_term");
+      if (target) sessionStorage.removeItem("gtas_learn_term");
+    } catch {
+      // ignore
+    }
+    if (!target) return;
+    setHighlighted(target);
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`term-${target}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    const t = setTimeout(() => setHighlighted(null), 2500);
+    return () => clearTimeout(t);
+  }, []);
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -53,7 +74,12 @@ export function Learn() {
 
       <div className="space-y-6">
         {grouped.map((group) => (
-          <CategoryBlock key={group.category} category={group.category} items={group.items} />
+          <CategoryBlock
+            key={group.category}
+            category={group.category}
+            items={group.items}
+            highlighted={highlighted}
+          />
         ))}
       </div>
 
@@ -70,9 +96,11 @@ export function Learn() {
 function CategoryBlock({
   category,
   items,
+  highlighted,
 }: {
   category: GlossaryCategory;
   items: ReturnType<typeof glossaryList>;
+  highlighted: string | null;
 }) {
   return (
     <section>
@@ -84,7 +112,9 @@ function CategoryBlock({
           <article
             id={`term-${e.id}`}
             key={e.id}
-            className="rounded-xl border border-edge/60 bg-canvas/40 p-3"
+            className={`rounded-xl border bg-canvas/40 p-3 transition ${
+              highlighted === e.id ? "border-brand ring-2 ring-brand/60" : "border-edge/60"
+            }`}
           >
             <h4 className="font-semibold text-fg">{e.term}</h4>
             <p className="mt-1 text-sm text-fg-muted">{e.short}</p>

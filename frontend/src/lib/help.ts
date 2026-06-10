@@ -5,6 +5,10 @@
 export const sectionHelp: Record<string, string> = {
   today:
     "Your AI analysts combine their views into one clear call per stock — buy, hold, or sell — plus how strongly they believe it. Expand “How we got here” to see each analyst's reasoning and the sources behind it.",
+  watchlist:
+    "Tell the swarm what to focus on. Pin specific tickers, or pick whole sectors and let Discover suggest names — approve the ones you like. Each run analyzes this curated set instead of the usual megacaps.",
+  market:
+    "Daily price trends for the symbols on your watchlist. Pick a time window to see how each has moved — the shape of the trend, not buy/sell advice.",
   agents:
     "Each AI agent is a specialist: one reads price charts, one reads the mood across news and social media, one researches the bigger picture. This shows each one's current view and how accurate it has been.",
   performance:

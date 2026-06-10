@@ -4,7 +4,13 @@ import { sectionHelp } from "../../lib/help";
 import { DeltaBadge, Pill, StatusBadge } from "../ui/Badges";
 import { Panel } from "../ui/Panel";
 
-export function DecisionJournal({ decisions }: { decisions: DecisionEntry[] }) {
+export function DecisionJournal({
+  decisions,
+  now = Date.now(),
+}: {
+  decisions: DecisionEntry[];
+  now?: number;
+}) {
   return (
     <Panel
       id="journal"
@@ -32,7 +38,7 @@ export function DecisionJournal({ decisions }: { decisions: DecisionEntry[] }) {
                   <Pill className={`uppercase ${actionStyle(d.action)}`}>{d.action}</Pill>
                   <StatusBadge status={d.status} />
                 </div>
-                <span className="text-xs text-fg-subtle">{relativeTime(d.timestamp)}</span>
+                <span className="text-xs text-fg-subtle">{relativeTime(d.timestamp, now)}</span>
               </div>
               <p className="mt-1.5 text-sm text-fg-muted">{d.headline}</p>
               <div className="mt-2 flex items-center gap-4 text-xs">

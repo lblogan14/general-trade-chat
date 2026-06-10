@@ -36,7 +36,7 @@ export function Donut({ segments, size = 160, thickness = 18, centerLabel, cente
           const dash = `${len} ${c - len}`;
           const el = (
             <circle
-              key={seg.label}
+              key={`${seg.label}-${seg.color}`}
               cx={size / 2}
               cy={size / 2}
               r={r}
