@@ -12,6 +12,8 @@ import { Term } from "../ui/Term";
 interface Props {
   run: RecommendationRun;
   news: NewsItem[];
+  /** True when `run` is a real persisted run — feedback requires one. */
+  live?: boolean;
   onLogDecision?: (symbol: string, action: UserAction, note?: string) => void;
 }
 
@@ -28,14 +30,19 @@ const AGREEMENT_STYLE: Record<string, string> = {
   contested: "bg-loss/15 text-loss ring-1 ring-loss/30",
 };
 
-export function TodayRecommendation({ run, news, onLogDecision }: Props) {
+export function TodayRecommendation({ run, news, live = false, onLogDecision }: Props) {
   const sorted = [...run.recommendations].sort((a, b) => b.conviction - a.conviction);
   const [selected, setSelected] = useState(sorted[0]?.symbol ?? "");
   const [expanded, setExpanded] = useState(true);
-  const [logged, setLogged] = useState<Record<string, UserAction>>({});
-  const [note, setNote] = useState("");
+  // Per-symbol: what was logged (action + the note as it was at logging time)
+  // and the in-progress note draft — switching tabs must not leak either.
+  const [logged, setLogged] = useState<Record<string, { action: UserAction; note?: string }>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const rec = sorted.find((r) => r.symbol === selected) ?? sorted[0];
   if (!rec) return null;
+
+  const note = notes[rec.symbol] ?? "";
+  const loggedRec = logged[rec.symbol];
 
   const sources = news.filter((n) => n.symbols.includes(rec.symbol)).slice(0, 4);
 
@@ -188,18 +195,18 @@ export function TodayRecommendation({ run, news, onLogDecision }: Props) {
         <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">
           Your call on {rec.symbol}
         </h4>
-        {logged[rec.symbol] ? (
+        {loggedRec ? (
           <p className="text-sm text-gain">
-            ✓ Logged <span className="font-semibold">{logged[rec.symbol]}</span>
-            {note.trim() && <span className="text-fg-muted"> — “{note.trim()}”</span>} — saved to My
-            Decisions.
+            ✓ Logged <span className="font-semibold">{loggedRec.action}</span>
+            {loggedRec.note && <span className="text-fg-muted"> — “{loggedRec.note}”</span>} — saved
+            to My Decisions.
           </p>
         ) : (
           <>
             <input
               type="text"
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => setNotes((prev) => ({ ...prev, [rec.symbol]: e.target.value }))}
               placeholder="Optional note / reason (helps train future runs)…"
               className="mb-2 w-full rounded-lg border border-edge bg-canvas/60 px-2.5 py-1.5 text-sm text-fg placeholder:text-fg-subtle focus:border-brand/50 focus:outline-none"
             />
@@ -209,8 +216,13 @@ export function TodayRecommendation({ run, news, onLogDecision }: Props) {
                   key={c.action}
                   type="button"
                   onClick={() => {
-                    onLogDecision?.(rec.symbol, c.action, note);
-                    setLogged((prev) => ({ ...prev, [rec.symbol]: c.action }));
+                    const trimmed = note.trim() || undefined;
+                    onLogDecision?.(rec.symbol, c.action, trimmed);
+                    setLogged((prev) => ({
+                      ...prev,
+                      [rec.symbol]: { action: c.action, note: trimmed },
+                    }));
+                    setNotes((prev) => ({ ...prev, [rec.symbol]: "" }));
                   }}
                   className={`rounded-lg border border-edge bg-raised/40 px-3 py-1.5 text-sm font-medium text-fg-muted transition ${c.cls}`}
                 >
@@ -222,7 +234,14 @@ export function TodayRecommendation({ run, news, onLogDecision }: Props) {
         )}
       </div>
 
-      <FeedbackButtons runId={run.id} symbol={rec.symbol} />
+      {/* Feedback needs a persisted run id; on demo data the POST would 404. */}
+      {live ? (
+        <FeedbackButtons key={`${run.id}-${rec.symbol}`} runId={run.id} symbol={rec.symbol} />
+      ) : (
+        <p className="mt-3 text-xs text-fg-subtle">
+          Rating is available once a real swarm run is loaded (demo data can't be rated).
+        </p>
+      )}
     </Panel>
   );
 }

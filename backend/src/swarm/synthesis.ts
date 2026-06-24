@@ -1,5 +1,5 @@
 import type { AgentSignal, Recommendation, Scope, TimeHorizon } from "@gtas/shared";
-import { type Aggregate, aggregate, DISCLAIMER, recommendationSchema } from "@gtas/shared";
+import { type Aggregate, aggregate, recommendationSchema } from "@gtas/shared";
 import { z } from "zod";
 import { isStubMode } from "../env.js";
 import { getChatModel } from "../llm/provider.js";
@@ -62,9 +62,9 @@ async function writeThesis(
   signals: AgentSignal[],
 ): Promise<Thesis> {
   const model = await getChatModel({ tier: "deep", temperature: 0.3 });
-  const structured = model.withStructuredOutput<Thesis>(thesisSchema, {
-    name: "thesis",
-  });
+  // Let Zod infer the output type from the schema (no asserted generic) so the
+  // schema and `Thesis` can't drift — matching the agent path and discover.ts.
+  const structured = model.withStructuredOutput(thesisSchema, { name: "thesis" });
 
   const signalDump = signals
     .map((s) => `- ${s.agent} → ${s.direction} (conf ${s.confidence}): ${s.rationale}`)
@@ -82,7 +82,8 @@ async function writeThesis(
     },
   ]);
 
-  return result;
+  // Validate at the structured-output boundary (mirrors the agent path) so a
+  // model that over-fills `risks`/`keyDrivers` is caught here, not only by the
+  // outer recommendationSchema.parse.
+  return thesisSchema.parse(result);
 }
-
-export { DISCLAIMER };

@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 interface Props {
   data: number[];
   color?: string;
@@ -6,6 +8,8 @@ interface Props {
 
 /** Tiny inline trend line for KPI cards. */
 export function Sparkline({ data, color = "#6366f1", height = 36 }: Props) {
+  // Unique per instance — SVG gradient ids are document-global.
+  const id = useId();
   if (data.length < 2) return null;
   const w = 100;
   const h = height;
@@ -18,7 +22,6 @@ export function Sparkline({ data, color = "#6366f1", height = 36 }: Props) {
   ]);
   const line = `M${pts.map((p) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`).join(" L")}`;
   const area = `${line} L${w},${h} L0,${h} Z`;
-  const id = `spark-${color.replace("#", "")}-${height}`;
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full" style={{ height }}>

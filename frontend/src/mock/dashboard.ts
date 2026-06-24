@@ -156,6 +156,8 @@ export function generateDashboard(
   let scope: Scope;
   let recommendations: Recommendation[];
   let runId: string;
+  const source =
+    realRun && realRun.recommendations.length > 0 ? ("live" as const) : ("mock" as const);
 
   if (realRun && realRun.recommendations.length > 0) {
     scope = realRun.scope;
@@ -415,6 +417,7 @@ export function generateDashboard(
 
   return {
     generatedAt: nowIso,
+    source,
     summary: {
       equity: realEquity,
       cashAvailable: round2(realEquity - positions.reduce((s, p) => s + p.marketValue, 0)),

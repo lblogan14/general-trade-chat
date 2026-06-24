@@ -17,11 +17,18 @@ export function Predictions({ stats, predictions }: Props) {
     (p) => p.realizedReturn !== undefined && (p.status === "correct" || p.status === "incorrect"),
   );
   const scatterPoints: ScatterPoint[] = graded.map((p) => ({
+    id: p.id,
     label: p.symbol,
     predicted: (p.direction === "long" ? 1 : -1) * p.confidence * 0.08,
     actual: p.realizedReturn ?? 0,
     correct: p.status === "correct",
   }));
+
+  // "Recent calls" = the most recently made predictions (not array order, which
+  // leads with the ungraded/pending ones).
+  const recentCalls = [...predictions]
+    .sort((a, b) => b.predictedAt.localeCompare(a.predictedAt))
+    .slice(0, 4);
 
   return (
     <Panel
@@ -79,7 +86,7 @@ export function Predictions({ stats, predictions }: Props) {
             Recent calls
           </h4>
           <ul className="space-y-1.5">
-            {predictions.slice(0, 4).map((p) => (
+            {recentCalls.map((p) => (
               <li
                 key={p.id}
                 className="flex items-center justify-between rounded-lg bg-canvas/40 px-2.5 py-1.5 text-sm"

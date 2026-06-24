@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { SEMANTIC } from "../../lib/palette";
 
 interface Props {
@@ -8,6 +9,9 @@ interface Props {
 
 /** Single-series price line with a gradient fill and faint gridlines. */
 export function PriceChart({ values, height = 140 }: Props) {
+  // Unique per instance — many charts render on one page and SVG gradient ids
+  // are document-global.
+  const id = useId();
   if (values.length < 2) return null;
   const w = 600;
   const h = height;
@@ -21,7 +25,6 @@ export function PriceChart({ values, height = 140 }: Props) {
 
   const up = (values.at(-1) ?? 0) >= (values[0] ?? 0);
   const color = up ? SEMANTIC.gain : SEMANTIC.loss;
-  const id = `price-${up ? "up" : "dn"}-${height}`;
 
   const line = `M${values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" L")}`;
   const area = `${line} L${w},${h} L0,${h} Z`;

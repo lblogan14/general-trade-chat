@@ -27,7 +27,13 @@ if (process.env.NODE_ENV !== "test") {
   loadDotenv();
 }
 
-const booleanFromString = z.enum(["true", "false"]).transform((v) => v === "true");
+// Accept the common truthy/falsy spellings so `SCHEDULER_ENABLED=1` or `=TRUE`
+// doesn't abort startup with an opaque validation error.
+const booleanFromString = z
+  .string()
+  .transform((v) => v.trim().toLowerCase())
+  .pipe(z.enum(["true", "false", "1", "0", "yes", "no"]))
+  .transform((v) => v === "true" || v === "1" || v === "yes");
 
 const envSchema = z
   .object({
@@ -58,13 +64,20 @@ const envSchema = z
     ENABLE_GOOGLE_SEARCH: booleanFromString.default("true"),
 
     OPENAI_API_KEY: z.string().optional(),
+    OPENAI_MODEL: z.string().default("gpt-5"),
+    OPENAI_FAST_MODEL: z.string().default("gpt-5-mini"),
     ANTHROPIC_API_KEY: z.string().optional(),
+    ANTHROPIC_MODEL: z.string().default("claude-opus-4-8"),
+    ANTHROPIC_FAST_MODEL: z.string().default("claude-haiku-4-5-20251001"),
 
     ALPHA_VANTAGE_API_KEY: z.string().optional(),
     FINNHUB_API_KEY: z.string().optional(),
 
     SCHEDULER_ENABLED: booleanFromString.default("false"),
     SWARM_CRON: z.string().default("30 13 * * 1-5"),
+
+    /** One-off scope override for headless runs (a JSON-encoded Scope). */
+    GTAS_SCOPE_JSON: z.string().optional(),
   })
   .superRefine((cfg, ctx) => {
     // In live mode, fail fast at startup if the active provider's key is missing,

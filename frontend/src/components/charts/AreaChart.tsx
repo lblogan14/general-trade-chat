@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { SEMANTIC } from "../../lib/palette";
 
 export interface AreaPoint {
@@ -13,6 +14,8 @@ interface Props {
 
 /** P&L / equity area chart with a dashed benchmark line. */
 export function AreaChart({ points, height = 220 }: Props) {
+  // Unique per instance — SVG gradient ids are document-global.
+  const id = useId();
   if (points.length < 2) return null;
   const w = 600;
   const h = height;
@@ -32,13 +35,18 @@ export function AreaChart({ points, height = 220 }: Props) {
 
   const line = `M${points.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" L")}`;
   const area = `${line} L${w},${h} L0,${h} Z`;
-  const benchLine = `M${points.map((p, i) => `${x(i).toFixed(1)},${y(p.benchmark ?? p.value).toFixed(1)}`).join(" L")}`;
+  // Only draw the benchmark when at least one point actually carries one —
+  // otherwise it would render a redundant dashed line glued on top of equity.
+  const hasBenchmark = points.some((p) => p.benchmark !== undefined);
+  const benchLine = hasBenchmark
+    ? `M${points.map((p, i) => `${x(i).toFixed(1)},${y(p.benchmark ?? p.value).toFixed(1)}`).join(" L")}`
+    : null;
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
       <title>Equity over time</title>
       <defs>
-        <linearGradient id="area-fill" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity="0.3" />
           <stop offset="100%" stopColor={color} stopOpacity="0" />
         </linearGradient>
@@ -56,15 +64,17 @@ export function AreaChart({ points, height = 220 }: Props) {
           vectorEffect="non-scaling-stroke"
         />
       ))}
-      <path d={area} fill="url(#area-fill)" />
-      <path
-        d={benchLine}
-        fill="none"
-        stroke={SEMANTIC.fgSubtle}
-        strokeWidth={1.25}
-        strokeDasharray="4 4"
-        vectorEffect="non-scaling-stroke"
-      />
+      <path d={area} fill={`url(#${id})`} />
+      {benchLine && (
+        <path
+          d={benchLine}
+          fill="none"
+          stroke={SEMANTIC.fgSubtle}
+          strokeWidth={1.25}
+          strokeDasharray="4 4"
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
       <path
         d={line}
         fill="none"

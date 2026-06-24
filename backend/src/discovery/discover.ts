@@ -1,5 +1,5 @@
 import type { DiscoveredSymbol, PreferredField, Sector } from "@gtas/shared";
-import { SECTOR_LABELS } from "@gtas/shared";
+import { discoveredSymbolSchema, SECTOR_LABELS } from "@gtas/shared";
 import { z } from "zod";
 import { isStubMode } from "../env.js";
 import { getChatModel } from "../llm/provider.js";
@@ -116,8 +116,9 @@ async function llmScreen(
       if (added >= perField) break;
       const symbol = pick.symbol.trim().toUpperCase();
       if (!symbol || exclude.has(symbol)) continue;
-      exclude.add(symbol);
-      out.push({
+      // Validate against the persisted contract before the entry can reach the
+      // pool — a malformed LLM "symbol" must be dropped here, not stored.
+      const candidate = discoveredSymbolSchema.safeParse({
         symbol,
         assetClass: field.assetClass,
         sector,
@@ -126,6 +127,12 @@ async function llmScreen(
         approved: false,
         discoveredAt,
       });
+      if (!candidate.success) {
+        logger.warn("discovery.invalid_pick_dropped", { symbol, error: candidate.error.message });
+        continue;
+      }
+      exclude.add(symbol);
+      out.push(candidate.data);
       added++;
     }
   }

@@ -1,4 +1,9 @@
-import { DISCLAIMER, defaultScope, type UserAction, type UserDecision } from "@gtas/shared";
+import {
+  DISCLAIMER,
+  type RecommendationRun,
+  type UserAction,
+  type UserDecision,
+} from "@gtas/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { MobileNav } from "./components/layout/MobileNav";
@@ -36,22 +41,55 @@ export function App() {
       return false;
     }
   });
-  const { data, isLoading, isFetching } = useDashboard(seed);
+  // The run returned by the latest "Run swarm now" — used directly so a fresh
+  // run shows up even when it couldn't be persisted (no database).
+  const [manualRun, setManualRun] = useState<RecommendationRun | undefined>(undefined);
+  const { data, isFetching } = useDashboard(seed, manualRun);
   const queryClient = useQueryClient();
   // Reflects whether the backend is reachable and in which mode (live vs stub).
+  // A transient first-load failure must not pin the mode to "stub" forever (that
+  // would mislabel a real live run as "demo data"), so this self-heals: it
+  // retries and goes stale after a minute, re-fetching on the next mount/focus.
   const healthQuery = useQuery({
     queryKey: ["health"],
     queryFn: api.health,
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
+    retry: 2,
+    staleTime: 60_000,
   });
 
-  // "Run swarm now" triggers a real backend run (live Gemini). When the backend
-  // is unreachable, fall back to reshuffling the local demo data.
+  // A short message about the last run trigger (failure/degraded), shown so the
+  // CTA never silently appears to succeed while showing demo data.
+  const [runNotice, setRunNotice] = useState<string | null>(null);
+
+  // "Run swarm now" triggers a real backend run. Scope is intentionally
+  // omitted: the backend builds it from the saved watchlist pool (falling back
+  // to the default universe when the pool is empty). The returned run is used
+  // directly so it renders even without persistence; the invalidation lets a
+  // persisted run take over on the next fetch. When the backend is unreachable,
+  // fall back to reshuffling the local demo data.
   const runMutation = useMutation({
-    mutationFn: () => api.triggerRun({ scope: defaultScope }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-    onError: () => setSeed((s) => s + 1),
+    mutationFn: () => api.triggerRun({}),
+    onMutate: () => setRunNotice(null),
+    onSuccess: (run) => {
+      // A 201 can still carry a failed run (every symbol errored) or no
+      // recommendations — surface that instead of silently reverting to mock.
+      if (run.status === "failed" || run.recommendations.length === 0) {
+        setRunNotice(
+          run.error
+            ? `Run failed: ${run.error}`
+            : "Run completed but produced no recommendations — see backend logs.",
+        );
+        return;
+      }
+      setManualRun(run);
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+    onError: () => {
+      // Backend unreachable: reshuffle demo data, but disclose that it's a
+      // fallback rather than a successful live run.
+      setRunNotice("Couldn't reach the backend — showing demo data.");
+      setSeed((s) => s + 1);
+    },
   });
 
   function closeTour() {
@@ -93,6 +131,12 @@ export function App() {
     : 0;
 
   function renderView() {
+    // These views don't depend on the dashboard payload — render them
+    // immediately instead of blocking on the runs/quotes/news fetch.
+    if (view === "watchlist") return <Watchlist />;
+    if (view === "market") return <MarketData />;
+    if (view === "learn") return <Learn />;
+
     if (!data) return null;
 
     if (view === "today") {
@@ -108,6 +152,7 @@ export function App() {
             <TodayRecommendation
               run={data.latestRun}
               news={data.news}
+              live={data.source === "live"}
               onLogDecision={logDecision}
             />
             <AgentSwarm run={data.latestRun} stats={data.predictionStats} />
@@ -127,10 +172,6 @@ export function App() {
 
     // Focused single-section views. Panels' grid span classes are inert here.
     switch (view) {
-      case "watchlist":
-        return <Watchlist />;
-      case "market":
-        return <MarketData />;
       case "agents":
         return <AgentSwarm run={data.latestRun} stats={data.predictionStats} />;
       case "performance":
@@ -151,8 +192,6 @@ export function App() {
         return <UserDecisions decisions={allUserDecisions} now={nowMs} />;
       case "news":
         return <NewsFeed news={data.news} now={nowMs} />;
-      case "learn":
-        return <Learn />;
       default:
         return null;
     }
@@ -180,6 +219,7 @@ export function App() {
           }
           generatedAt={data?.generatedAt ?? new Date().toISOString()}
           agentMode={healthQuery.data?.agentMode ?? "stub"}
+          dataSource={data?.source ?? "mock"}
           isRunning={runMutation.isPending || isFetching}
           onRun={() => runMutation.mutate()}
           onStartTour={() => setTourOpen(true)}
@@ -188,7 +228,27 @@ export function App() {
         />
 
         <main className="flex-1 space-y-4 p-5">
-          {isLoading || !data ? <DashboardSkeleton /> : renderView()}
+          {runNotice && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm text-warn"
+            >
+              <span>⚠️ {runNotice}</span>
+              <button
+                type="button"
+                onClick={() => setRunNotice(null)}
+                aria-label="Dismiss"
+                className="shrink-0 text-warn/70 hover:text-warn"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          {view === "watchlist" || view === "market" || view === "learn" || data ? (
+            renderView()
+          ) : (
+            <DashboardSkeleton />
+          )}
 
           <footer className="rounded-xl border border-edge/50 bg-surface/40 px-4 py-3 text-xs text-fg-subtle">
             ⚠️ {DISCLAIMER}

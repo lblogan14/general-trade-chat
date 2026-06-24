@@ -1,5 +1,8 @@
 import { defaultScope, type RecommendationRun, type Scope, scopeSchema } from "@gtas/shared";
+import { env } from "../env.js";
 import { logger } from "../logger.js";
+import { loadPool } from "../persistence/pool-repo.js";
+import { saveRun } from "../persistence/repositories.js";
 import { runSwarm } from "./run.js";
 import { buildScopeFromPool } from "./scope-from-pool.js";
 
@@ -12,7 +15,7 @@ import { buildScopeFromPool } from "./scope-from-pool.js";
  * Every step fails soft to the next, so a run always has a usable universe.
  */
 export async function resolveScope(): Promise<Scope> {
-  const raw = process.env.GTAS_SCOPE_JSON;
+  const raw = env.GTAS_SCOPE_JSON;
   if (raw) {
     let json: unknown;
     try {
@@ -29,16 +32,11 @@ export async function resolveScope(): Promise<Scope> {
     return parsed.data;
   }
 
-  // Build from the saved pool; fail soft to the default if the DB is unreachable.
-  try {
-    const { getPool } = await import("../persistence/pool-repo.js");
-    const scope = buildScopeFromPool(await getPool());
-    logger.info("scope.from_pool", { symbols: scope.symbols });
-    return scope;
-  } catch (err) {
-    logger.warn("scope.pool_unavailable_fallback_default", { error: String(err) });
-    return defaultScope;
-  }
+  // Build from the saved pool; `loadPool` itself falls back to an empty pool
+  // (→ default scope) when the database is unreachable.
+  const scope = buildScopeFromPool((await loadPool()).pool);
+  logger.info("scope.from_pool", { symbols: scope.symbols });
+  return scope;
 }
 
 /**
@@ -50,7 +48,6 @@ export async function runAndPersist(scope?: Scope): Promise<RecommendationRun> {
   const resolved = scope ?? (await resolveScope());
   const run = await runSwarm(resolved);
   try {
-    const { saveRun } = await import("../persistence/repositories.js");
     await saveRun(run);
     logger.info("run.persisted", { runId: run.id });
   } catch (err) {

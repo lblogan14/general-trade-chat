@@ -1,12 +1,16 @@
-# Audit Findings
+# Audit Findings — Round 2
 
-Full-sweep audit of bugs, issues, and dead code. **Recording phase only — nothing is fixed yet.**
+Full-sweep audit of bugs, issues, dead code, and refactor opportunities across backend, frontend,
+and the backend↔frontend integration. **Recording phase only — nothing is fixed until triaged.**
 Findings are gathered in parallel by three audits and consolidated here.
 
 Severity: **Critical** (broken / data loss / crash) · **High** (wrong behavior) · **Medium** (smell / fragile) · **Low** (polish / nit).
-Category: **Bug** · **Issue** · **Dead code**.
+Category: **Bug** · **Issue** · **Dead code** · **Refactor**.
 
-Per-audit raw findings live in:
+Round 1 (and its 4 fix phases) is archived under [`audit/archive/round-1/`](audit/archive/round-1/) —
+do not re-report findings already fixed there unless they have regressed.
+
+Per-audit raw findings for this round live in:
 - [`audit/backend.md`](audit/backend.md)
 - [`audit/frontend.md`](audit/frontend.md)
 - [`audit/integration.md`](audit/integration.md)
@@ -17,90 +21,82 @@ A consolidated, de-duplicated summary will be written below once all three audit
 
 ## Consolidated summary
 
-Raw findings: **54** (backend 22, frontend 22, integration 10). De-duplicated to **42** distinct items below
-(several findings overlap across audits — merged, with source IDs in brackets). Each line: **title** — `location` — _fix_.
+Raw findings: **36** (backend 16, frontend 14, integration 6). De-duplicated to **27** distinct items
+(several overlap across audits — merged, with source IDs in brackets). Each line: **title** — `location` — _fix_.
 
-> **Fix phase 1 (2026-06-04):** wired the dashboard to **real live Gemini data** (recommendations/agent reasoning
-> are real; feedback persists against real runs) and fixed the bulk of the audit. Verified: typecheck, lint, 18 tests,
-> build, live end-to-end browser + API run (fresh NVDA live run succeeded, feedback 201, zero console errors).
->
-> **Fix phase 2 (2026-06-04):** the **accessibility batch** — #5 mobile nav, #6 Popover (portal + focus management),
-> #7 modal Tour — all fixed + verified in-browser.
->
-> **Fix phase 3 (2026-06-04):** **real market data** (Finnhub) — positions, today's P&L, and the news feed are now
-> live (verified: NVDA position at the real price/−3% move; real Finnhub news articles with URLs). Plus the polish
-> batch (#10 #22 #25 #26 #27 #34). Verified: typecheck, lint, 18 tests, build, live browser with real prices+news,
-> zero console errors.
->
-> **Status: 40 of 42 fixed + verified** (✅). The remaining 2 are deliberate, documented design choices, not bugs:
-> **#14** (checkpointer intentionally not wired — durable mid-run recovery is a future feature) and **#17** (raw-DDL
-> bootstrap kept in lockstep with the Drizzle schema; switching to the drizzle migrator is a process change).
-> The 30-day equity curve stays an *illustrative* paper path anchored to the real current equity (free-tier APIs
-> don't provide cheap daily history) — the live numbers (price, today's P&L, market value, news) are real.
+Round 1's critical/high fixes all re-verified **intact** across the three audits (failed-status runs,
+lazy `db` rebinding, best-effort persist, graceful shutdown, env superRefine, fail-soft candles/pool,
+discovery validation, the Watchlist adopt/dirty logic, `usePool`, `manualRun`, TopBar badge, Tour/Popover
+focus, Term/Learn deep-link). typecheck, lint, and all 29+5+3 tests pass on the current tree.
 
-### 🔴 Critical (3)
+> **Fix phase 1 (2026-06-24):** all 27 round-2 findings resolved (the 2 architectural carryovers below
+> handled as documented). Verified: `pnpm typecheck`, `pnpm lint`, **39 tests** (backend 31 incl. 2 new
+> pool-repo concurrency-branch tests, frontend 5, shared 3), and `pnpm build` — all green. Highlights:
+> pool mutations are now serialized through an in-process async mutex and `memoryPool` is written only on
+> a settled write (no torn reads); `POST /api/runs` has a one-at-a-time guard + 180s client deadline;
+> market caches are LRU-capped and fan-out is concurrency-bounded; `FeedbackButtons` allows re-rating; a
+> failed/unreachable run now surfaces a banner instead of silently showing mock; news is validated at both
+> the data layer and the browser boundary. See per-item ✅ markers below.
 
-1. ✅ **FIXED** ~~Feedback silently fails yet the UI says "recorded"~~ [INT-01, FE-03] — `FeedbackButtons` now calls `api.sendFeedback` without swallowing errors (surfaces `isError`, success only on 201); the dashboard uses a real persisted `runId`, and the backend returns 404 (not 500) for unknown runIds. Verified live: 201 + no console error.
-2. ✅ **FIXED** ~~Run is always `status: "completed"`, even when every symbol fails~~ [BE-01] — `swarm/run.ts` now collects per-symbol errors and returns `status: "failed"` + `error` when zero recommendations are produced.
-3. ✅ **FIXED** ~~`db` is bound to a dead pool after `closePool()`~~ [BE-02] — `persistence/db.ts` is now lazy via `getDb()` and rebinds the Drizzle client to a fresh pool after `closePool()`.
+The dominant **new** theme is **shared mutable process state under concurrency** in the round-1 pool
+fallback, plus **failure states that don't surface to the user** (a failed run and a permanent feedback
+lock both read as success). No critical/data-loss bugs; the highs are real correctness/robustness gaps.
 
-### 🟠 High (10)
+> **Note on BE-10:** the backend audit flagged `claude-opus-4-8` as an invalid Anthropic id — that is
+> **incorrect**; it is the current valid Opus 4.8 id. Only the *configurability* half of BE-10 stands
+> (no `ANTHROPIC_MODEL`/`OPENAI_MODEL` env knobs, unlike Gemini). Corrected below.
 
-4. ✅ **FIXED** ~~Dashboard wiring gap~~ [INT-02, INT-03, INT-06, FE-11] — dashboard shows **real Gemini recommendations** (`api.listRuns`), "Run swarm now" calls `api.triggerRun` (real live run), and **positions / today's P&L / the news feed are now real** via new `/api/quotes` + `/api/news` (Finnhub; `backend/src/data/market.ts`, cached, fail-soft). Verified: NVDA position at the live price + real −3% move; real Finnhub articles. Note: the 30-day equity *curve* remains an illustrative paper path anchored to real current equity (free-tier APIs lack cheap daily history).
-5. ✅ **FIXED** ~~No navigation below the `lg` breakpoint (no mobile nav)~~ [FE-04, INT-04] — added a hamburger in `TopBar` (< `lg`) + a `MobileNav` slide-over drawer reusing `NAV` (backdrop, Escape, navigate-and-close). Verified at 375px.
-6. ✅ **FIXED** ~~`Popover` has no focus management/trap/restore + block-in-`<span>` nesting~~ [FE-01, FE-05, FE-12] — rewrote `ui/Popover.tsx`: panel **portaled to `<body>`** (eliminates the invalid nesting), focus moves into the dialog on open, Tab is trapped, Escape/outside-click closes and restores focus to the trigger, repositions on scroll/resize. Verified: portaled to body, focus in dialog, no DOM-nesting console errors.
-7. ✅ **FIXED** ~~Tour dialog: not modal, no focus trap, no Escape, no focus restore~~ [FE-02] — `Tour` is now `aria-modal` with a backdrop, focus trap, Escape-to-close, and focus restore on close. Verified: modal backdrop renders.
-8. ✅ **FIXED** ~~`POST /api/runs` hard-requires Postgres and discards the run on DB failure~~ [BE-03] — `api/app.ts` now persists best-effort (try/catch) and returns the computed run regardless.
-9. ✅ **FIXED** ~~Synthesis can never emit the `"short"` action~~ [BE-04] — removed `short` from `actionSchema` (this beginner system never recommends shorting; `short` stays a glossary concept).
-10. ✅ **FIXED** ~~Response validation vs shared schemas~~ [BE-05, BE-17, INT-09] — agents/synthesis validate assembled objects; `api.health` imports `HealthResponse`; and routes now run outbound payloads through the shared schemas in dev via a `checked()` helper that logs drift (health, runs list, single run, run, quotes, feedback) — `healthResponseSchema`/`listRunsResponseSchema` are no longer dead.
-11. ✅ **FIXED** ~~`resolveScope()` throws on malformed `GTAS_SCOPE_JSON`~~ [BE-06] — `JSON.parse` is now wrapped in try/catch → falls back to `defaultScope`.
-12. ✅ **FIXED** ~~No graceful shutdown — pool/server/cron never closed~~ [BE-07, BE-15, BE-21] — `index.ts` handles SIGINT/SIGTERM (stop cron, close server, drain pool); `run-once`/`migrate` close the pool in `.finally`.
-13. ✅ **FIXED** ~~Structured-output not re-validated against the contract~~ [BE-08] — `agents/live.ts` and `synthesis.ts` now `parse()` the assembled objects against the shared schemas. Verified: a fresh live NVDA run passed validation (after loosening `evidence.observedAt`, which is an LLM-sourced approximate date, not a system timestamp).
+### 🔴 Critical (0)
 
-### 🟡 Medium (15)
+None. Round 1's data-loss/crash class is closed and did not regress.
 
-14. 🟦 **BY DESIGN** **Checkpointer not wired into the graph** [BE-09] — intentional and documented in `checkpointer.ts` (swarm runs offline in stub mode); durable mid-run recovery is a deliberate future feature, not a defect.
-15. ✅ **FIXED** ~~`GET /api/runs?limit` unbounded / accepts ≤0~~ [BE-10] — clamped to `[1,100]`.
-16. ✅ **FIXED** ~~No `runs(created_at)` index~~ [BE-11] — added in `schema.ts` + the migrate DDL (`runs_created_at_idx`). _Run `pnpm db:migrate` to apply to an existing DB._
-17. 🟦 **BY DESIGN / documented** **Dual schema source (raw DDL vs Drizzle)** [BE-12] — the raw-DDL bootstrap is kept in lockstep with `schema.ts` (both carry the new index); switching to generated drizzle-kit migrations is a deliberate process change, tracked as a follow-up, not a defect.
-18. ✅ **FIXED** ~~CORS breaks silently if `CORS_ORIGINS` is empty~~ [BE-13] — env now `.refine`s a non-empty origin list.
-19. ✅ **FIXED** ~~Live mode can boot without a provider key~~ [BE-14] — env `superRefine` fails fast at startup when `AGENT_MODE=live` lacks the provider's key.
-20. ✅ **FIXED** ~~`agentAgreement` thresholds mislabel a 2-1 split~~ [BE-16] — reworked in `shared/synthesis.ts`: opposing directions ⇒ "contested"; strict majority ⇒ "majority"; "split" now reachable.
-21. ✅ **FIXED** ~~Mock prediction stats contradict the data~~ [FE-06] — stats are now derived from the generated predictions.
-22. ✅ **FIXED** ~~Term "Learn more →" jumps to `#learn`, not the specific term anchor~~ [FE-07, FE-20] — clicking "Learn more" now navigates to Learn, scrolls to `#term-<id>`, and highlights it (session flag read by `Learn.tsx`). Verified for the P&L term.
-23. ✅ **FIXED** ~~Duplicated synthesis/aggregation logic~~ [FE-08] — hoisted into `@gtas/shared` (`synthesis.ts`); backend, mock, and `AgentSwarm` import the single source.
-24. ✅ **FIXED** ~~`useDashboard` 550ms artificial delay~~ [FE-09] — removed.
-25. ✅ **FIXED** ~~`relativeTime` uses `Date.now()` at render~~ [FE-10] — a single shared `now` (the snapshot's `generatedAt`) is threaded into NewsFeed / DecisionJournal / UserDecisions so relative times are consistent and deterministic.
-26. ✅ **FIXED** ~~News sentiment bar color-only~~ [FE-13] — the bar is now `role="img"` with an `aria-label` summarizing the counts (plus the existing text legend).
-27. ✅ **FIXED** ~~`VITE_API_BASE_URL` inert in browser~~ [INT-07] — Vite `envDir` now points at the repo root so the single root `.env` is read in the browser; documented that prod sets it at build time and dev can rely on the proxy.
-28. ◐ **PARTIAL** **`GET /api/dashboard` referenced but absent** [INT-05] — comment corrected and wiring now uses `api.listRuns` (real data); a dedicated composite endpoint is optional/follow-up.
+### 🟠 High (6) — ✅ all fixed
 
-### 🟢 Low (14)
+1. **Pool read-modify-write race — lost updates** [BE-01] — `backend/src/api/app.ts:247-254` (`mergeAndSavePool`), worst at `:197-207` (`/api/pool/discover`, whose `async` mutate `await`s a multi-second LLM call between read and write). No transaction/lock/optimistic check, so a concurrent `PUT`/`PATCH` clobbers the other. _Fix: serialize pool mutations with an in-process async mutex (cheap, correct for single-process), or a `db.transaction` + `SELECT … FOR UPDATE` / optimistic `updated_at` guard._
+2. **`memoryPool` mutated on reads → torn reads** [BE-02] — `backend/src/persistence/pool-repo.ts:27,82,87,91,100`. The module-global fallback is reassigned inside `loadPool` (a *read*) as well as `savePool`, so concurrent requests interleave on one mutable cell and `persisted` can be misreported. _Fix: only update `memoryPool` on a confirmed write; have `loadPool` return the DB row without stamping it into the shared cell; pair with the BE-01 mutex._
+3. **`POST /api/runs` runs the swarm synchronously, no concurrency guard or timeout** [BE-03] — `backend/src/api/app.ts:113-131`, `backend/src/swarm/run.ts:14-56`. Two "Run swarm now" clicks launch parallel live runs (double cost/rate-limit); a hung LLM call holds the request open with no deadline. _Fix: an "already running" guard (reject/202 the second trigger) + a timeout/`AbortController`; ideally the documented 202 + job-queue pattern._
+4. **Market-data caches grow unbounded — memory leak** [BE-04] — `backend/src/data/market.ts:20-21,60,128`. `quoteCache`/`newsCache` are module Maps keyed by user-supplied symbols, written on every fetch, never evicted (TTL is read-only). _Fix: LRU/size cap + sweep stale entries._
+5. **FeedbackButtons locks into "success" forever — no re-rate, comment can be discarded** [FE-R2-01] — `frontend/src/components/FeedbackButtons.tsx:18-25`. On `isSuccess` it returns a terminal node, unmounting the buttons for the life of the run/symbol; a mis-clicked 👍 can't be changed to 👎. _Fix: keep the buttons mounted with an inline confirmation; allow a second submission to overwrite._
+6. **A failed triggered run silently reverts the UI to mock with no error** [INT-01, related INT-06] — `frontend/src/App.tsx:63-70`, `frontend/src/lib/useDashboard.ts:31-38`. `POST /api/runs` returns 201 even for `status:"failed"` + zero recs (intentional), so `runMutation.onSuccess` fires; but `useDashboard` only adopts a run with `recommendations.length > 0`, so it falls to mock with the spinner clearing as if it succeeded. `onError` separately reshuffles the demo seed [INT-06], also reading as success. _Fix: branch on `run.status === "failed"` / empty recs in `onSuccess` and surface a banner; on `onError` show "couldn't reach backend"._
 
-29. ✅ **FIXED** ~~Dead prop `Sparkline.fill`~~ [FE-14] — removed.
-30. ✅ **FIXED** ~~Dead prop `AreaChart.showBenchmark`~~ [FE-15] — removed (benchmark always drawn).
-31. ✅ **FIXED** ~~Dead `formatCurrency` `cents` path~~ [FE-16] — removed.
-32. ✅ **FIXED** ~~`SEMANTIC.flat` unused~~ [FE-17] — removed.
-33. ✅ **FIXED** ~~`agreementLabel` test-only~~ [FE-18] — now used in `TodayRecommendation`.
-34. ✅ **FIXED** ~~`Donut`/`Scatter` keys can collide~~ [FE-19] — `Scatter` keys are composite; `Donut` now keys by `label+color`.
-35. ✅ **FIXED** ~~`FeedbackButtons` off-theme palette~~ [FE-21] — restyled with semantic tokens.
-36. ✅ **FIXED** ~~`agreementOf` computed twice~~ [FE-22] — computed once into a local.
-37. ✅ **FIXED** ~~`agents` registry array dead + false extensibility comment~~ [BE-18] — removed the unused array; corrected the comment.
-38. ✅ **FIXED** ~~`/api/runs/:id` no UUID validation; FK errors opaque 500~~ [BE-19, INT-08] — param validated (`z.string().uuid()` → 400); unknown `runId` on feedback returns 404.
-39. ✅ **FIXED** ~~Hardcoded API version~~ [BE-20] — `/api/health` now reports `package.json` version.
-40. ✅ **FIXED** ~~Scheduler handle discarded; no overlap guard~~ [BE-21] — returns the task handle (stopped on shutdown) + skips overlapping ticks.
-41. ✅ **FIXED** ~~Stub `generatedAt` wall-clock~~ [BE-22] — fixed deterministic timestamp in stub mode.
-42. ✅ **FIXED** ~~Mock news headline/sentiment mismatch~~ [INT-10] — headlines are paired with a consistent sentiment.
+### 🟡 Medium (10) — ✅ all fixed
 
-### Verified NOT defective (don't chase these)
-- `avgConfidence` reduce is a correct mean [FE]. Mock `uuid()` is valid v4 [FE]. `crypto.randomUUID` use is fine for the target [FE]. `hostOf` try/catch is correct [FE]. `saveRun` is a proper atomic transaction; inbound request validation is solid; `aggregate([])` behavior is intentional [BE]. Backend API status codes/validation/CORS all behave correctly per contract [INT].
+7. **`parseSymbols` doesn't dedupe** [BE-05] — `backend/src/api/app.ts:46-52`. `?symbols=AAPL,AAPL` fires duplicate rate-limited upstream calls and returns duplicate rows; dupes also crowd out distinct symbols within the `max` slice. _Fix: `[...new Set(...)]` before slicing._
+8. **`capDiscovered` silently evicts oldest *approved* discoveries when >200 approved** [BE-06] — `backend/src/api/app.ts:261-273`. Drops user-vetted symbols (which feed run scope) with no log. _Fix: log `pool.discovered_capped`; prefer refusing new adds over evicting approved._
+9. **News/quotes not validated at the boundary (both sides)** [FE-R2-03, BE-15, FE-R2-10] — `frontend/src/lib/api.ts:34-37` + `backend/src/data/market.ts:90-134`. Live Finnhub items are consumed raw on the client and returned unparsed by the server (the `checked()` helper is dev-only). A malformed `url` renders as a dead `<a href>`; a bad `publishedAt` makes `relativeTime` emit `"NaNm ago"`. _Fix: `newsItemSchema.safeParse`-and-drop in `getCompanyNews`; `parse()` `quotesResponseSchema`/`newsResponseSchema` in `api.ts` (fail soft to empty)._
+10. **Health-query failure can permanently mislabel a live backend as "demo data"** [FE-R2-07] — `frontend/src/App.tsx:50-55`, `TopBar.tsx:51-59`. `retry:false` + `staleTime:Infinity` means a transient first-load `/api/health` error pins `agentMode:"stub"` for the page's life, even while real runs render. Undermines the round-1 honesty badge. _Fix: `retry:1`/finite `staleTime`, or prefer "live" when `dataSource === "live"` but agentMode is unknown._
+11. **`AgentSwarm` re-declares `DIRECTION_SCORE` + ad-hoc thresholds instead of the shared primitives** [FE-R2-06] — `frontend/src/components/sections/AgentSwarm.tsx:14,57`. Round 1 hoisted these into `@gtas/shared`; this component kept a local copy that can drift from `actionFromNet`. _Fix: import from `@gtas/shared`; delete the local copy._
+12. **Scatter key-collision fix (round-1 FE-19) left half-done** [FE-R2-02] — `frontend/src/components/charts/Scatter.tsx:56-58`, `Predictions.tsx:19-24`. `ScatterPoint` still has no `id`; the key is `${label}-${predicted}-${actual}`, so same-symbol graded predictions with equal values still collide. _Fix: thread a `id` into `ScatterPoint` and key on it._
+13. **Synthesis `writeThesis` uses an asserted `withStructuredOutput<Thesis>` generic, not `thesisSchema.parse`** [BE-07] — `backend/src/swarm/synthesis.ts:64-86`. The same asserted-not-inferred pattern round 1 removed from agents; backstopped only by the outer `recommendationSchema.parse`. _Fix: drop the generic so Zod infers the type._
+14. **`api.listRuns` sends no `limit` — coupled to the backend's magic default of 20** [INT-02] — `frontend/src/lib/api.ts:33`. If >20 newer empty/failed runs accumulate, the dashboard finds no live run and silently falls to mock. _Fix: pass an explicit `?limit=`, or add a "latest non-empty" backend filter._
+15. **`persisted` semantics ambiguous in the "DB reachable but no row" branch; untested** [BE-09] — `backend/src/persistence/pool-repo.ts:77-93`. The same empty pool is reported `persisted:true` in one branch and `persisted:false` in another; tests only exercise the DB-unreachable catch. _Fix: define `persisted` strictly from the read outcome; add a reachable-but-empty-DB test._
+16. **Candles query has no `staleTime` — range toggles refetch a rate-limited API** [FE-R2-04] — `frontend/src/components/sections/MarketData.tsx:37-43`. _Fix: a generous `staleTime` (5–10 min) so re-selecting a viewed range is cached._
+17. **Pinned-symbol identity inconsistent: keyed/deduped/removed by `symbol` while the schema models `(symbol, assetClass)`** [FE-R2-05] — `frontend/src/components/sections/Watchlist.tsx:117,198,208`. Latent mass-remove if the backend ever returns one symbol under two classes. _Fix: pick one identity — document symbol-global-uniqueness, or key by `symbol+assetClass` like `fields`._
+18. **OpenAI/Anthropic model ids hardcoded, not env-configurable** [BE-10, corrected] — `backend/src/llm/provider.ts:72,82`. Unlike Gemini, no `OPENAI_MODEL`/`ANTHROPIC_MODEL` knobs, so "swap provider = config change" is actually a code change. _(The flagged `claude-opus-4-8` id is **valid** — disregard that part.)_ _Fix: add the env vars mirroring Gemini._
+19. **`checked()` response validation is disabled in production** [BE-16] — `backend/src/api/app.ts:38-44`. Contract enforcement is dev-only and log-only, so drift (e.g. #9's bad news URL) can ship unseen. _Fix: validate-and-drop at the data layer (#9); optionally emit a metric on drift._
+20. **Dual schema source of truth (raw DDL vs Drizzle) still hand-maintained** [BE-12] — `migrate.ts` vs `schema.ts` (round-1 "by design" carryover). _Fix: adopt the drizzle migrator as the single source, or a CI diff to catch drift._
 
-### Remaining (intentional design choices, not bugs)
-- **#14** Wire the LangGraph checkpointer for durable mid-run recovery — a deliberate future feature.
-- **#17** Switch the DB bootstrap from raw DDL to generated drizzle-kit migrations — a process change.
+### 🟢 Low (11) — ✅ all fixed
 
-### Nice-to-haves (out of audit scope)
-- A real **30-day equity history** (the curve is currently an illustrative paper path anchored to the real current
-  equity) would need a paid/historical price feed; the live numbers (price, today's P&L, market value, news) are real.
-- Persist user decisions + outcome-grade predictions server-side (currently session-local / pending).
+21. **Synthetic candle dates drift with wall-clock** [BE-08] — `backend/src/data/candles.ts:168-207`; "deterministic" holds only within a day. _Fix: anchor `recentTradingDays` on a fixed epoch in the synthetic path, or soften the comment._
+22. **Unbounded `Promise.all` fan-out against rate-limited APIs** [BE-13] — `market.ts:68-71,136-142`, candles via `app.ts:234`; 20 fresh candle symbols can burst Alpha Vantage's ~25/day. _Fix: bound concurrency (3–5 in flight); sequence candles._
+23. **`GET /api/runs/:id` has no frontend consumer (dead contract surface)** [INT-03] — `backend/src/api/app.ts:97-109`. _Fix: add a deep-link use, or drop until needed (acceptable to keep)._
+24. **`runMutation.onError` reshuffles the mock seed — "backend down" looks like a new demo run** [INT-06] — `frontend/src/App.tsx:69`. (Pairs with #6.) _Fix: surface a "couldn't reach backend" message._
+25. **Dynamic `import(loadPool)`/`import(saveRun)` in `resolveScope` is pointless and inconsistent** [BE-14] — `backend/src/swarm/run-and-persist.ts:35,50`. _Fix: static imports._
+26. **`AreaChart` draws the benchmark unconditionally** [FE-R2-09] — `frontend/src/components/charts/AreaChart.tsx:63-70`; a future caller omitting `benchmark` gets a dashed line glued to the equity line. _Fix: render only when some point has a defined `benchmark`._
+27. **UI/format nits** — `relativeTime` → `"NaNm ago"` on bad input [FE-R2-10] (covered by #9); Predictions "Recent calls" leads with pending rows, not sorted by recency [FE-R2-11]; `DecisionJournal` timeline dot uses raw hex not `SEMANTIC` tokens [FE-R2-12]; Watchlist button reads "Saved" alongside the `persisted:false` "session only" banner [INT-04]; `formatSignedPct` renders "-0.0%" for tiny negatives [FE-R2-14]; mock `generatedAt` uses wall-clock so demo refetches differ [INT-05]; news sentiment bar per-segment `title` residual [FE-R2-13].
 
+### By-design carryovers (handled as documented, not code-fixed)
+
+- **Checkpointer not wired into the graph** [BE-11] — durable mid-run recovery is a deliberate future feature (round-1 #14). Left in place by design.
+- **Dual schema source (raw DDL vs Drizzle)** [BE-12 / #20] — the DDL and `schema.ts` are in sync; migrating to the drizzle migrator is a process change, tracked as a follow-up rather than forced here. (The marker above is for completeness; the actionable code items in #20's row are subsumed by it.)
+- **`GET /api/runs/:id` kept without a UI consumer** [INT-03 / #23] — intentionally retained for deep-linking/debugging; not wired into the UI.
+
+### Follow-ups deferred (need a larger change than a round-2 fix)
+
+- **Hard run abort** — `POST /api/runs` now guards concurrency + bounds the client wait (504), but a true cancel needs an `AbortSignal` threaded through LangGraph + every agent. The run still completes server-side after a deadline.
+- **Multi-process pool locking** — the in-process mutex is correct for this single-process app; a horizontally-scaled deployment would need a DB transaction with `SELECT … FOR UPDATE`.
+
+### Verified NOT defective (don't re-chase)
+
+- Watchlist adopt/dirty logic (no adopt-loop, no draft-wipe); `usePool` shared key; `manualRun` plumbing; TopBar badge (only the *failure mode* in #10 is wrong); per-symbol notes/feedback keying; Tour/Popover focus management; Term/Learn deep-link (both paths); chart `useId` gradient ids; MarketData loading/error states; `avgConfidence` mean; `Sparkline.fill` (confirmed gone); `aggregate([])`/`agreementOf`; `saveRun` transaction; UUID-validated `:id`; proxy/basePath alignment; single-sourced shared schemas.

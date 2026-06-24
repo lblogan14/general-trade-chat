@@ -33,3 +33,9 @@ export const newsItemSchema = z.object({
   surfacedBy: agentKindSchema,
 });
 export type NewsItem = z.infer<typeof newsItemSchema>;
+
+/** GET /api/news?symbols=A,B response. */
+export const newsResponseSchema = z.object({
+  news: z.array(newsItemSchema),
+});
+export type NewsResponse = z.infer<typeof newsResponseSchema>;

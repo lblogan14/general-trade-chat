@@ -1,4 +1,9 @@
-import type { AgentKind, PredictionStats, RecommendationRun } from "@gtas/shared";
+import {
+  type AgentKind,
+  DIRECTION_SCORE,
+  type PredictionStats,
+  type RecommendationRun,
+} from "@gtas/shared";
 import { formatPct } from "../../lib/format";
 import { sectionHelp } from "../../lib/help";
 import { AGENT_COLORS, AGENT_LABELS, confidenceColor } from "../../lib/palette";
@@ -10,8 +15,6 @@ interface Props {
   run: RecommendationRun;
   stats: PredictionStats;
 }
-
-const DIRECTION_SCORE = { long: 1, short: -1, neutral: 0 } as const;
 
 /** Treats each agent like a track-record "profile" card (eToro-style). */
 export function AgentSwarm({ run, stats }: Props) {

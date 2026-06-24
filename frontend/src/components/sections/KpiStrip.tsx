@@ -78,9 +78,7 @@ export function KpiStrip({ summary, allowance, equitySeries, avgConfidence }: Pr
         value={formatPct(avgConfidence)}
         accent={SEMANTIC.up}
       >
-        <p className="text-xs text-fg-muted">
-          across {summary.openPositions} open position{summary.openPositions === 1 ? "" : "s"}
-        </p>
+        <p className="text-xs text-fg-muted">across all agent signals in the latest run</p>
       </KpiCard>
 
       <KpiCard

@@ -1,5 +1,6 @@
-import type { NewsItem, Quote, SentimentLabel } from "@gtas/shared";
+import { type NewsItem, newsItemSchema, type Quote, type SentimentLabel } from "@gtas/shared";
 import { env } from "../env.js";
+import { mapLimit } from "../lib/concurrency.js";
 import { logger } from "../logger.js";
 
 /**
@@ -12,11 +13,42 @@ import { logger } from "../logger.js";
 const FINNHUB = "https://finnhub.io/api/v1";
 const QUOTE_TTL = 30_000; // 30s
 const NEWS_TTL = 5 * 60_000; // 5m
+/** Max in-flight upstream calls per fan-out (Finnhub ~60/min). */
+const FETCH_CONCURRENCY = 4;
+/** Hard ceiling on distinct cached symbols, so the caches can't grow unbounded. */
+const CACHE_MAX_ENTRIES = 500;
 
 interface Cached<T> {
   data: T;
   ts: number;
 }
+
+/**
+ * TTL read + bounded write. Returns the cached value only if still fresh, and
+ * deletes it when stale. On write, evicts the oldest entries once over the size
+ * cap (Map preserves insertion order) so the cache can't leak in a long-lived
+ * live deployment that sees many distinct symbols over time.
+ */
+function cacheGet<T>(cache: Map<string, Cached<T>>, key: string, ttl: number): T | undefined {
+  const hit = cache.get(key);
+  if (!hit) return undefined;
+  if (now() - hit.ts >= ttl) {
+    cache.delete(key);
+    return undefined;
+  }
+  return hit.data;
+}
+
+function cacheSet<T>(cache: Map<string, Cached<T>>, key: string, data: T): void {
+  cache.delete(key); // re-insert at the end so eviction is LRU-by-write
+  cache.set(key, { data, ts: now() });
+  while (cache.size > CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
 const quoteCache = new Map<string, Cached<Quote>>();
 const newsCache = new Map<string, Cached<NewsItem[]>>();
 
@@ -31,8 +63,8 @@ function now(): number {
 }
 
 export async function getQuote(symbol: string): Promise<Quote | null> {
-  const cached = quoteCache.get(symbol);
-  if (cached && now() - cached.ts < QUOTE_TTL) return cached.data;
+  const cached = cacheGet(quoteCache, symbol, QUOTE_TTL);
+  if (cached) return cached;
   if (!env.FINNHUB_API_KEY) return null;
 
   try {
@@ -57,7 +89,7 @@ export async function getQuote(symbol: string): Promise<Quote | null> {
       changePct: typeof j.dp === "number" ? j.dp / 100 : 0,
       asOf: new Date(j.t ? j.t * 1000 : now()).toISOString(),
     };
-    quoteCache.set(symbol, { data: quote, ts: now() });
+    cacheSet(quoteCache, symbol, quote);
     return quote;
   } catch (err) {
     logger.warn("market.quote_failed", { symbol, error: String(err) });
@@ -66,7 +98,7 @@ export async function getQuote(symbol: string): Promise<Quote | null> {
 }
 
 export async function getQuotes(symbols: string[]): Promise<Quote[]> {
-  const results = await Promise.all(symbols.map((s) => getQuote(s)));
+  const results = await mapLimit(symbols, FETCH_CONCURRENCY, (s) => getQuote(s));
   return results.filter((q): q is Quote => q !== null);
 }
 
@@ -87,9 +119,9 @@ function ymd(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function getCompanyNews(symbol: string, limit = 3): Promise<NewsItem[]> {
-  const cached = newsCache.get(symbol);
-  if (cached && now() - cached.ts < NEWS_TTL) return cached.data;
+async function getCompanyNews(symbol: string, limit = 3): Promise<NewsItem[]> {
+  const cached = cacheGet(newsCache, symbol, NEWS_TTL);
+  if (cached) return cached;
   if (!env.FINNHUB_API_KEY) return [];
 
   try {
@@ -124,8 +156,17 @@ export async function getCompanyNews(symbol: string, limit = 3): Promise<NewsIte
           summary: a.summary || undefined,
           surfacedBy: "search" as const,
         };
+      })
+      // Validate each item against the contract and drop the malformed ones
+      // (e.g. a non-URL `url` from the provider) so invalid data can't reach the
+      // client — the route-level `checked()` is dev-only and advisory.
+      .filter((item) => {
+        const r = newsItemSchema.safeParse(item);
+        if (r.success) return true;
+        logger.warn("market.news_item_dropped", { symbol, error: r.error.message });
+        return false;
       });
-    newsCache.set(symbol, { data: items, ts: now() });
+    cacheSet(newsCache, symbol, items);
     return items;
   } catch (err) {
     logger.warn("market.news_failed", { symbol, error: String(err) });

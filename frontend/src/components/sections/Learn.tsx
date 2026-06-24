@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CATEGORY_ORDER, type GlossaryCategory, glossaryList } from "../../lib/glossary";
 import { Panel } from "../ui/Panel";
 
@@ -12,7 +12,18 @@ export function Learn() {
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const all = glossaryList();
 
+  const focusTerm = useCallback((target: string) => {
+    setHighlighted(target);
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`term-${target}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, []);
+
   // Deep-link from a term's "Learn more →": scroll to and highlight the entry.
+  // Two paths: sessionStorage on mount (navigated here from another view), and
+  // a custom event (already on this view — no hashchange/remount happens).
   useEffect(() => {
     let target: string | null = null;
     try {
@@ -21,16 +32,27 @@ export function Learn() {
     } catch {
       // ignore
     }
-    if (!target) return;
-    setHighlighted(target);
-    requestAnimationFrame(() => {
-      document
-        .getElementById(`term-${target}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
+    if (target) focusTerm(target);
+
+    const onTerm = (e: Event) => {
+      try {
+        sessionStorage.removeItem("gtas_learn_term");
+      } catch {
+        // ignore
+      }
+      const id = (e as CustomEvent<string>).detail;
+      if (id) focusTerm(id);
+    };
+    window.addEventListener("gtas:learn-term", onTerm);
+    return () => window.removeEventListener("gtas:learn-term", onTerm);
+  }, [focusTerm]);
+
+  // Fade the highlight out after a moment.
+  useEffect(() => {
+    if (!highlighted) return;
     const t = setTimeout(() => setHighlighted(null), 2500);
     return () => clearTimeout(t);
-  }, []);
+  }, [highlighted]);
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();

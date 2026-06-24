@@ -1,126 +1,100 @@
-# Frontend ↔ Backend Integration Audit
+# Frontend ↔ Backend Integration Audit — Round 2
 
-**Date:** 2026-06-04
-**Scope:** Trading-dashboard monorepo. Backend (Hono) on `http://localhost:3001`, Frontend (Vite) on `http://localhost:5173`.
-**Method:** `curl` against the live API, source comparison (`frontend/src/lib/api.ts` vs `backend/src/api/app.ts` vs `shared/src`), and Playwright browser checks across all hash views and interactions.
+**Date:** 2026-06-23
+**Scope:** Re-audit of the backend (Hono, `:3001`) ↔ frontend (Vite, `:5173`) boundary against the *current* code, after Round 1's large fix batch (recorded in `audit/archive/round-1/`). Method: static cross-check of every route in `backend/src/api/app.ts` against its caller in `frontend/src/lib/api.ts` / `useDashboard.ts` / `usePool.ts` and the `@gtas/shared` schemas; trace of the watchlist/pool round trip and the "Run swarm now" → dashboard flow.
 
 ## Summary
 
-The frontend dashboard is **entirely mock-driven**: `useDashboard` returns deterministic mock data and never calls the backend. None of the data-fetching client methods (`api.health/listRuns/getRun/triggerRun`) are wired into any component — they are dead code. The only real integration point is feedback submission (`api.sendFeedback`), and that path is **broken**: the feedback `runId` comes from a client-generated mock UUID that does not exist in the `runs` table, so the backend rejects it with a foreign-key 500 — yet the UI swallows the error and falsely reports "Thanks — feedback recorded." The "Run swarm now" button only re-rolls the local mock seed; it never triggers a backend run. The backend API itself is healthy and behaves correctly per the `@gtas/shared` contract (validation, status codes, no internal leakage). Two structural UI/integration gaps stand out: the broken-and-misleading feedback loop, and the complete absence of mobile navigation (sidebar is `hidden lg:flex` with no hamburger fallback).
+The integration is in **good shape** and Round 1's contract changes hold together across the boundary. Every backend route maps to a typed `api.*` client method built on `@gtas/shared` types, all paths/methods agree (the Vite proxy forwards `/api` unmodified, the backend mounts routes at `/api` with no separate basePath), and every response is validated against its shared schema in dev via `checked()`. The new contract surface verified consistent on both sides: `persisted` on every `/api/pool*` response (warned in `Watchlist`), the `POOL_EPOCH` sentinel (prevents a fabricated stamp from out-ranking a local draft), `newsResponseSchema`/`quotesResponseSchema`/`candlesResponseSchema`, the `source: live|mock` field that gates the `FeedbackButtons` and the TopBar "demo data" badge, fail-soft 503s on `/api/runs/:id` & `/api/feedback`, the empty-body `POST /api/runs`, and the `manualRun` plumbing that lets a triggered run render without persistence. The watchlist round trip and the run→dashboard flow are both sound.
 
-NOTE ON PREMISE: The task brief stated "stub mode, NO database connected." Observed behavior contradicts this — a real Postgres IS connected and working: `GET /api/runs` returns persisted runs, and a POST→GET round-trip on `/api/runs/:id` succeeds. DB-backed endpoints did **not** 500 from a missing DB. The only 500 observed is a legitimate FK-constraint violation (INT-01), not a connectivity failure. Findings are reported against actual observed behavior.
+The remaining findings are minor. The most material is a **silent-success gap**: `api.triggerRun` resolves on any 201, but the backend returns 201 even for a `status: "failed"` run with zero recommendations — the frontend then drops it back to mock data with no error surfaced (INT-01). The rest are low-severity: `api.listRuns` sends no `limit` (relies on the backend default), `GET /api/runs/:id` still has no consumer, and a couple of cosmetic/robustness nits.
 
-**Counts by severity:** Critical: 1 · High: 3 · Medium: 3 · Low: 3 (Total: 10)
-
----
-
-### INT-01 — Critical [Bug] Feedback submission fails with 500 but UI says "feedback recorded"
-- **Location:** `frontend/src/components/FeedbackButtons.tsx`; `backend/src/api/app.ts` (`POST /api/feedback`); `backend/src/persistence/schema.ts` (feedback.runId FK); `frontend/src/mock/dashboard.ts` (`uuid()`)
-- **What:** Clicking 👍 Helpful in the live app fires `POST http://localhost:5173/api/feedback` (proxied to backend) which returns **`[500] Internal Server Error`** with body `{"error":"Internal Server Error"}`. Browser console: `Failed to load resource: the server responded with a status of 500 (Internal Server Error) @ .../api/feedback`. Reproduced via curl with a valid-shape but non-existent runId: `POST /api/feedback {"runId":"11111111-1111-4111-8111-111111111111",...}` → `HTTP/1.1 500`. Root cause: `feedback.runId` has `references(() => runs.id)`; the dashboard's `latestRun.id` is generated client-side in the mock layer and was never persisted to `runs`, so the insert violates the FK constraint. `FeedbackButtons` wraps the call in `try { await api.sendFeedback(...) } catch { await sleep(300) }`, so on failure it still resolves the mutation as success and renders **"Thanks — feedback recorded."** The user-facing error path (`mutation.isError` → "Could not send feedback") is therefore unreachable in the mock-data app.
-- **Impact:** The single real integration in the product is broken AND actively lies to the user. No feedback is ever persisted, while every user is told it was. The README's "feedback loop" feature is non-functional end to end.
-- **Fix:** Decide on contract: either (a) drop the FK / allow feedback against unpersisted runs, or (b) make the dashboard fetch a real run so `runId` exists. Regardless, remove the silent `catch` swallow so genuine failures surface `mutation.isError`; only show "recorded" on a real 201.
+**Counts by severity:** Critical: 0 · High: 1 · Medium: 2 · Low: 3 (Total: 6)
 
 ---
 
-### INT-02 — High [Issue] Dashboard never calls the backend — UI runs 100% on mock data
-- **Location:** `frontend/src/lib/useDashboard.ts`; `frontend/src/App.tsx`
-- **What:** On initial load and after navigating every view, Playwright shows **zero `/api/` network requests** (only after a feedback click does one `/api/feedback` POST appear). `useDashboard` calls `generateDashboard(seed)` from `frontend/src/mock/dashboard.ts` behind a 550 ms fake delay; the queryFn never touches `api`. All KPIs, recommendations, positions, news, predictions, and journal entries are synthetic.
-- **Impact:** The frontend and backend are effectively two disconnected apps. The backend's real `runSwarm` output (e.g. `GET /api/runs`) is never displayed; the dashboard cannot reflect real runs, scope, or persisted state. Integration is unverified by the UI.
-- **Fix:** Implement the planned `GET /api/dashboard` (or compose `GET /api/runs` + portfolio data) and swap `useDashboard`'s queryFn to `api.getDashboard()`. This is acknowledged as intentional "frontend-first" scaffolding, but it is the core integration gap.
+## Endpoint inventory
 
----
-
-### INT-03 — High [Bug] "Run swarm now" does not trigger a backend run
-- **Location:** `frontend/src/App.tsx` (`onRun={() => setSeed((s) => s + 1)}`); `frontend/src/components/layout/TopBar.tsx`
-- **What:** Clicking "Run swarm now" only increments the local `seed`, re-generating mock data. Playwright confirmed **no `/api/runs` POST** fires on click. The backend `POST /api/runs` endpoint exists and works (returns 201 with a real run), but the button is never wired to `api.triggerRun`.
-- **Impact:** The primary call-to-action of the product is a no-op against the real system. Users believe they are running the agent swarm; they are only shuffling demo data.
-- **Fix:** Wire `onRun` to `api.triggerRun({ scope })` with the current scope, then refetch/display the returned `RecommendationRun`.
-
----
-
-### INT-04 — High [Issue] No mobile navigation — sidebar is `hidden lg:flex` with no hamburger
-- **Location:** `frontend/src/components/layout/Sidebar.tsx` (`className="... hidden ... lg:flex"`); `frontend/src/components/layout/TopBar.tsx`
-- **What:** At 375 px width the `<aside>` computes to `display:none` (measured: aside width 0, **0 of 9 nav buttons visible**, `offsetParent === null`). The sidebar only appears at the `lg` breakpoint (≥1024 px). TopBar contains only the Help popover and "Run swarm now" — no hamburger/menu toggle. The only way to change views on mobile is editing the URL hash or the Help → "Open the glossary (Learn)" link.
-- **Impact:** Mobile/narrow-viewport users are trapped on the initial view (`#today`) with no means to reach Agents, Performance, Predictions, Analysis, Journal, My Decisions, or News. Effectively unusable on phones.
-- **Fix:** Add a responsive hamburger/drawer in TopBar that opens the nav below `lg`, or make the sidebar collapsible instead of `hidden`.
-
----
-
-### INT-05 — Medium [Dead code] `useDashboard` comment references a non-existent endpoint and client method
-- **Location:** `frontend/src/lib/useDashboard.ts` (doc comment); `shared/src/dashboard.ts`
-- **What:** The comment says to "swap the queryFn for `api.getDashboard()` hitting `GET /api/dashboard`." Neither exists: `api.getDashboard` is not defined in `frontend/src/lib/api.ts`, and `GET /api/dashboard` returns **`HTTP/1.1 404 Not Found`** (`curl`). The `dashboardSnapshotSchema` exists in shared but has no backend route producing it.
-- **Impact:** Misleading guidance; the documented integration path cannot be followed as written. Signals an unfinished contract (the dashboard composite endpoint).
-- **Fix:** Either implement `GET /api/dashboard` + `api.getDashboard()`, or update the comment to reflect the actual intended wiring.
-
----
-
-### INT-06 — Medium [Dead code] Half of the typed API client is unused
-- **Location:** `frontend/src/lib/api.ts`
-- **What:** Of the five client methods (`health`, `listRuns`, `getRun`, `triggerRun`, `sendFeedback`), only `sendFeedback` is referenced anywhere in `frontend/src` (in `FeedbackButtons.tsx`). `health`, `listRuns`, `getRun`, and `triggerRun` have no call sites.
-- **Impact:** Dead surface area; the typed contract exists but is exercised by nothing, so drift would go unnoticed. Reinforces INT-02/INT-03.
-- **Fix:** Wire these into the dashboard/run flow (INT-02/03), or remove until needed.
-
----
-
-### INT-07 — Medium [Issue] `VITE_API_BASE_URL` lives only in root `.env`; browser never sees it (proxy is the de-facto transport)
-- **Location:** root `.env`; `frontend/vite.config.ts`; `frontend/src/lib/api.ts` (`const BASE = import.meta.env.VITE_API_BASE_URL ?? ""`)
-- **What:** `VITE_API_BASE_URL=http://localhost:3001` is defined in the repo-root `.env`, but Vite loads `import.meta.env` from the **frontend** package dir, not the monorepo root. Observed: the feedback request went to **`http://localhost:5173/api/feedback`** (same-origin), i.e. `BASE` resolved to `""` and the request used the Vite dev **proxy** (`server.proxy["/api"]`), not the env var. The proxy target itself reads `process.env.VITE_API_BASE_URL` (Node side), which is likewise not loaded from the root `.env` by default and falls back to the hardcoded `http://localhost:3001`.
-- **Impact:** The env var is inert in the browser; the app silently depends on the dev proxy. In a production build (no Vite proxy) with no frontend-scoped `VITE_API_BASE_URL`, `BASE=""` would target the frontend's own origin and all API calls would 404. Configuration is fragile and non-obvious.
-- **Fix:** Put `VITE_API_BASE_URL` in a frontend-scoped env file (`frontend/.env`/`.env.local`) or configure `envDir` to the repo root, and document that dev relies on the proxy while prod relies on the env var.
-
----
-
-### INT-08 — Low [Issue] Backend `onError` returns 500 for FK violations with no observability for the client
-- **Location:** `backend/src/api/app.ts` (`app.onError`); `POST /api/feedback`
-- **What:** The FK violation in INT-01 is caught by the generic `onError` handler → `{"error":"Internal Server Error"}`, 500. This is correct in that it does **not** leak internals (no stack trace, no SQL), and the server logs `api.error`. But a non-existent `runId` is really a client/data error (arguably 404/409), returned as an opaque 500.
-- **Impact:** Clients cannot distinguish "your runId doesn't exist" from a real server fault, making INT-01 harder to diagnose. (Low because it does not leak and is logged.)
-- **Fix:** Validate/lookup `runId` existence before insert and return 404/409 with a clear message; reserve 500 for genuine faults.
-
----
-
-### INT-09 — Low [Issue] Health client return type is looser than the shared schema (minor contract drift)
-- **Location:** `frontend/src/lib/api.ts` (`health` generic) vs `shared/src/api.ts` (`healthResponseSchema`)
-- **What:** `api.health` is typed `{ status: string; agentMode: "stub"|"live"; version: string }`, while `healthResponseSchema` declares `status: z.literal("ok")`. The client widens `status` to `string` and does not import/reuse `HealthResponse` from `@gtas/shared`. Observed response is correct: `{"status":"ok","agentMode":"stub","version":"0.0.0"}`.
-- **Impact:** Trivial type drift; the shared "single source of truth" schema is bypassed for this one method. No runtime effect today (method is also unused, see INT-06).
-- **Fix:** Type `health` as `HealthResponse` from `@gtas/shared`.
-
----
-
-### INT-10 — Low [Issue] Mock news data has headline/sentiment mismatches (cosmetic data quality)
-- **Location:** `frontend/src/mock/dashboard.ts` (news generation)
-- **What:** In the News & Social panel, "MSFT rallies as analysts lift price targets ahead of earnings" is tagged **▼bearish**, and "Traders trim MSFT exposure on profit-taking, charts show" is tagged **▲bullish** — headline text and sentiment label are randomly paired and contradict each other.
-- **Impact:** Cosmetic only (mock data), but undermines demo credibility and could mask real sentiment-mapping bugs once the backend feeds real news. Not an integration defect.
-- **Fix:** Derive mock sentiment from the headline template, or pair templates with consistent sentiments.
-
----
-
-## Endpoint behavior reference (observed via curl)
-
-| Request | Status | Body (abridged) |
+| Route | Frontend caller | Status |
 |---|---|---|
-| `GET /api/health` | 200 | `{"status":"ok","agentMode":"stub","version":"0.0.0"}` |
-| `GET /api/runs` | 200 | `{"runs":[ ...persisted run... ]}` (real DB data) |
-| `GET /api/runs/<random-uuid>` | 404 | `{"error":"Run not found"}` |
-| `POST /api/runs` (valid scope) | 201 | full `RecommendationRun` (stub recommendations) |
-| `POST /api/runs` (empty symbols/assetClasses) | 400 | `{"error":"Invalid scope","details":{...fieldErrors...}}` |
-| `POST /api/runs` (non-JSON body) | 400 | `{"error":"Invalid scope","details":{"formErrors":["Expected object, received null"]...}}` |
-| `POST /api/feedback` (valid, existing runId) | 201 | full `Feedback` record with id + createdAt |
-| `POST /api/feedback` (bad runId format) | 400 | `{"error":"Invalid feedback","details":{"fieldErrors":{"runId":["Invalid uuid"]}}}` |
-| `POST /api/feedback` (bad rating) | 400 | `{"error":"Invalid feedback","details":{"fieldErrors":{"rating":["Invalid enum value..."]}}}` |
-| `POST /api/feedback` (valid format, NON-existent runId) | **500** | `{"error":"Internal Server Error"}` (FK violation — see INT-01/08) |
-| `GET /api/dashboard` | 404 | `Not Found` (route not implemented — INT-05) |
+| `GET /api/health` | `api.health` → `App.tsx` healthQuery | OK |
+| `GET /api/runs` | `api.listRuns` → `useDashboard.ts` | OK |
+| `GET /api/runs/:id` | *(none)* | UNUSED |
+| `POST /api/runs` | `api.triggerRun` → `App.tsx` runMutation | OK (see INT-01) |
+| `GET /api/quotes` | `api.getQuotes` → `useDashboard.ts` | OK |
+| `GET /api/news` | `api.getNews` → `useDashboard.ts` | OK |
+| `POST /api/feedback` | `api.sendFeedback` → `FeedbackButtons.tsx` | OK |
+| `GET /api/pool` | `api.getPool` → `usePool.ts` (Watchlist, MarketData) | OK |
+| `PUT /api/pool` | `api.updatePool` → `Watchlist.tsx` saveMutation | OK |
+| `POST /api/pool/discover` | `api.discoverPool` → `Watchlist.tsx` discoverMutation | OK |
+| `PATCH /api/pool/discovered` | `api.patchDiscovered` → `Watchlist.tsx` patchMutation | OK |
+| `GET /api/candles` | `api.getCandles` → `MarketData.tsx` candlesQuery | OK |
 
-**CORS:** `CORS_ORIGINS` defaults to `http://localhost:5173` (matches frontend origin). Preflight `OPTIONS /api/feedback` from that origin → `204` with `access-control-allow-origin: http://localhost:5173` and `access-control-allow-methods: GET,HEAD,PUT,POST,DELETE,PATCH`. Simple `GET` with `Origin` header echoes the allowed origin. CORS is correctly configured for dev.
+No frontend call hits a non-existent endpoint. `GET /api/dashboard` is correctly **not** called (Round 1 rewired `useDashboard` to compose `listRuns`+`quotes`+`news`); the only unused backend route is `GET /api/runs/:id`, kept for deep-linking per the Round-1 follow-up note.
 
-**Transport:** Frontend uses the Vite dev **proxy** (`/api` → `http://localhost:3001`), not `VITE_API_BASE_URL` in the browser (see INT-07). Validation errors (400) are well-formed and do not leak internals; only the FK 500 is opaque.
+---
 
-## Browser checks (Playwright)
+### INT-01 — High [Bug] A triggered run that *fails* (201 + `status:"failed"`, zero recs) silently reverts the UI to mock with no error
+- **Location:** `frontend/src/App.tsx:63-70` (`runMutation`); `frontend/src/lib/useDashboard.ts:31-38`; `backend/src/api/app.ts:113-131` (`POST /api/runs`); `backend/src/swarm/run.ts` (`status:"failed"` path)
+- **What:** `POST /api/runs` always returns **201** with the computed run, even when every symbol failed and the run is `{ status: "failed", recommendations: [] }` (this is intentional per Round-1 BE-01/#8 — the run is never discarded). `api.triggerRun` only throws on a non-2xx (`api.ts:24-27`), so `runMutation.onSuccess` fires for a failed run: it calls `setManualRun(run)` and invalidates `["dashboard"]`. But in `useDashboard` the `manualRun` is only adopted when `manualRun.recommendations.length > 0` (`useDashboard.ts:33`); a failed/empty run fails that guard, so `realRun` stays whatever `listRuns` returned (often nothing), `source` resolves to `"mock"`, and the dashboard quietly shows fabricated demo data. The "Run swarm now" spinner clears with no message; the user has no signal that the run failed.
+- **Impact:** In live mode a genuinely failed swarm run (e.g. provider error on every symbol) is indistinguishable from "nothing happened" — the primary CTA appears to succeed but shows demo data. The honest 503/4xx paths Round 1 added for `/api/runs/:id` and `/api/feedback` are bypassed here because a failed run is a 201, not an error status.
+- **Fix:** In `runMutation.onSuccess`, branch on `run.status === "failed"` (or `recommendations.length === 0`) and surface a toast/banner ("Run failed — see logs") instead of treating it as success; optionally still keep the mock fallback but disclose it. Alternatively have `useDashboard` distinguish "triggered but empty" from "never triggered" so the TopBar can show a failed state.
 
-- **Console:** No errors/warnings on initial load or on any of the nine views (`#today #agents #performance #predictions #analysis #journal #decisions #news #learn`). The only console error in the whole session is the feedback 500 (INT-01).
-- **Run swarm now:** No `/api/runs` request fired; mock seed re-rolled only (INT-03).
-- **Feedback 👍:** Fired `POST /api/feedback` → 500; UI still showed "Thanks — feedback recorded." (INT-01).
-- **Term popover (P&L):** Works — `aria-expanded` toggles true, plain-English definition renders.
-- **Section "?" (Today's Recommendation):** Works — opens help popover, no errors.
-- **Help menu ("New here?"):** Works — shows tour + glossary links.
-- **Learn search:** Works — typing "alpha" filters to "1 terms" and shows the Alpha definition.
-- **Resize 375px:** Sidebar `display:none`, 0/9 nav buttons visible, no hamburger → no mobile navigation (INT-04). No horizontal overflow observed (bodyScrollW 365 ≤ 375).
+---
+
+### INT-02 — Medium [Issue] `api.listRuns` sends no `limit`; depends on the backend's hard-coded default
+- **Location:** `frontend/src/lib/api.ts:33` (`listRuns: () => http("/api/runs")`); `backend/src/api/app.ts:81-95`
+- **What:** The client calls `/api/runs` with no query string, so the backend falls back to `limit = 20`. `useDashboard` then picks the first run with `recommendations.length > 0` (`useDashboard.ts:26`). The contract has a `limit` parameter the client never exercises, and if more than 20 newer empty/failed runs accumulate ahead of the last good one, the dashboard would find no live run and silently fall to mock — an unlikely but real coupling to the magic default.
+- **Impact:** Low functional risk today (single-user, runs ordered newest-first), but the frontend's "find the latest run with recommendations" intent is implicit in a server default rather than expressed in the request. Drift in the default (or a burst of failed runs) would degrade the dashboard to mock with no warning.
+- **Fix:** Either pass an explicit `?limit=` from the client, or add a backend `?status=completed` / "latest non-empty" filter so the frontend's selection logic isn't at the mercy of pagination. Documented as a Round-1 follow-up; still open.
+
+---
+
+### INT-03 — Medium [Issue] `GET /api/runs/:id` has no frontend consumer (dead contract surface)
+- **Location:** `backend/src/api/app.ts:97-109`; no caller in `frontend/src/`
+- **What:** The single-run route (with UUID validation → 400, fail-soft 503, 404-on-missing) is fully implemented and schema-checked but never called by the frontend — `useDashboard` uses the list endpoint and slices client-side. Confirmed by grepping all `api.*` call sites: there is no `getRun`/`api.getRun` method in the client at all (the client method was removed in Round 1; the route remains).
+- **Impact:** Dead surface area: the route's behavior (and its `recommendationRunSchema` round-trip) is exercised only by `app.test.ts`, so client/route drift on this path would go unnoticed in the UI. Harmless but unverified-by-UI.
+- **Fix:** Acceptable to keep for deep-linking/debugging (as the Round-1 note says), but either add a `api.getRun(id)` client method + a use (e.g. a `#run/:id` deep link) or drop the route until needed.
+
+---
+
+### INT-04 — Low [Issue] Watchlist "Save changes" → "Saved" even when `persisted: false`
+- **Location:** `frontend/src/components/sections/Watchlist.tsx:85-93` (`onPoolSuccess` → `adopt`), `:144-152` (button label), `:167-173` (warning banner)
+- **What:** When the DB is down, `PUT /api/pool` returns 200 with `{ ...pool, persisted: false }`. `saveMutation.onSuccess` adopts that pool, so `dirty` becomes false and the button reads **"Saved"** — while the amber "Database unreachable — kept for this session only" banner is simultaneously shown. The button affordance ("Saved") technically contradicts the banner ("not durably stored").
+- **Impact:** Cosmetic / mild mixed-message. The banner does disclose the truth, so this is not the Round-1 "lies about saving" critical (that's fixed) — just a label that could read "Saved (session)" to match the banner.
+- **Fix:** When `!persisted`, label the button "Saved for session" (or keep it neutral) so the two UI elements agree.
+
+---
+
+### INT-05 — Low [Issue] `useDashboard` mock `generatedAt` uses wall-clock `Date.now()`, not a deterministic/request-stable value
+- **Location:** `frontend/src/lib/useDashboard.ts:47` (`generateDashboard(seed, Date.now(), ...)`)
+- **What:** The mock snapshot's `generatedAt` is stamped with `Date.now()` at fetch time. The downstream relative-time consistency fix from Round 1 (#25) threads `data.generatedAt` as the single `now` into the panels (`App.tsx:102`), so this is internally consistent *within* a render. But unlike the backend stub (`generatedAt` is a fixed deterministic timestamp per Round-1 BE-22), the frontend mock path re-stamps on every refetch, so two fetches of the same seed differ.
+- **Impact:** Negligible — only affects the mock/demo path; live data carries the real run's timestamps. Could cause flickering relative times across refetches in demo mode.
+- **Fix:** Derive the mock `now` from the seed (or pass a stable epoch) if deterministic demo output is desired; otherwise document as intentional.
+
+---
+
+### INT-06 — Low [Issue] `runMutation.onError` reshuffles the mock seed, conflating "backend down" with "new demo run"
+- **Location:** `frontend/src/App.tsx:69` (`onError: () => setSeed((s) => s + 1)`)
+- **What:** When `api.triggerRun` throws (backend unreachable / 5xx), the handler bumps `seed`, which re-rolls `generateDashboard`. So a *failed* "Run swarm now" produces fresh demo recommendations — visually it looks like the run succeeded with new results, even though nothing reached the backend. Combined with the TopBar "demo data" badge this is disclosed, but the action's success/failure is not.
+- **Impact:** Low — the badge already says "demo data" so the user isn't told it's live; but the spinner-then-new-data pattern reads as success. Overlaps conceptually with INT-01 (no failure surfaced on the run CTA).
+- **Fix:** On `onError`, surface a transient "Couldn't reach the backend — showing demo data" message rather than silently regenerating; keep the reshuffle if a populated demo view is desired.
+
+---
+
+## Round-1 fixes re-verified (holding together)
+
+- **`persisted` flag:** `poolResponseSchema` (`shared/src/pool.ts:118-121`) is returned by all four `/api/pool*` routes via `mergeAndSavePool`/`loadPool`; `Watchlist.tsx:106,167` reads it and shows the session-only warning. Consistent.
+- **`POOL_EPOCH` sentinel:** stamped on the empty fallback in `pool-repo.ts:88,91`; `Watchlist.tsx:82` only adopts a refetched pool when `pool.updatedAt !== adopted.updatedAt` and not dirty, so an epoch-stamped empty pool can't clobber a draft. Consistent.
+- **`source: live|mock`:** in `dashboardSnapshotSchema`, set by `generateDashboard` (`mock/dashboard.ts:159-160`), consumed by `App.tsx:132,199` to gate `FeedbackButtons` (`TodayRecommendation.tsx:238`) and the TopBar badge (`TopBar.tsx:53-58`). Feedback is correctly disabled on mock data. Consistent.
+- **Fail-soft 503s:** `GET /api/runs/:id` and `POST /api/feedback` return 503 on storage failure and 404 on missing run (`app.ts:104-106,157-165`); `FeedbackButtons` surfaces `mutation.isError` honestly (`FeedbackButtons.tsx:54-56`) and only shows success on a real resolve. Consistent.
+- **Empty-body `POST /api/runs`:** `app.ts:115` (`.catch(() => ({}))`) + optional `scope` → builds scope from the pool. `api.triggerRun({})` sends `{}`. Consistent.
+- **`manualRun` plumbing:** `App.tsx:46,65` → `useDashboard(seed, manualRun)` → preferred when newer & non-empty (`useDashboard.ts:31-38`). Works without a DB. Consistent (caveat INT-01 for the failed-run case).
+- **`newsResponseSchema`:** `shared/src/news.ts:38-41`, returned by `/api/news` (`app.ts:144`), typed in `api.getNews`, consumed in `useDashboard.ts:44`. `surfacedBy:"search"` and sentiment fields from `market.ts` match the schema. Consistent.
+- **Health badge on unreachable backend:** `healthQuery` has `retry:false`; on failure `App.tsx:198` falls back to `agentMode:"stub"`, so the badge shows "demo data" (TopBar requires `agentMode==="live" && dataSource==="live"`). Correct.
+
+## Transport / schema notes
+
+- **Proxy + basePath:** Vite proxies `/api` → `http://localhost:3001` with `changeOrigin` and **no rewrite** (`vite.config.ts:19-24`); the backend registers all routes under `/api` directly (no Hono basePath). The path that leaves the browser (`/api/...`) is exactly what the backend matches. `BASE` is `""` in dev (proxy) and the build-time `VITE_API_BASE_URL` in prod (`envDir:".."` so the root `.env` is read both browser- and proxy-side — Round-1 INT-07/#20 fix verified).
+- **Schemas single-sourced:** the client imports only `@gtas/shared` types (`api.ts:1-15`); no locally duplicated response shapes were found. The backend re-validates outbound payloads with `checked()` against the same schemas in non-prod.
+- **`candleSeriesSchema.source`** (`alpha_vantage|synthetic`) matches `candles.ts:51,67,76,79`; `MarketData.tsx:45,127` keys its "simulated" warning off `source==="synthetic"`. Consistent.

@@ -47,8 +47,13 @@ export function formatSignedCurrency(value: number): string {
 
 /** `value` is a fraction (0.034) → "+3.4%". */
 export function formatSignedPct(value: number, digits = 1): string {
-  const sign = value > 0 ? "+" : value < 0 ? "" : "";
-  return `${sign}${(value * 100).toFixed(digits)}%`;
+  // Snap values that round to zero at this precision to exactly 0, so a tiny
+  // negative doesn't render as "-0.0%".
+  const factor = 10 ** digits;
+  const pct = Math.round(value * 100 * factor) / factor;
+  const v = pct === 0 ? 0 : pct;
+  const sign = v > 0 ? "+" : "";
+  return `${sign}${v.toFixed(digits)}%`;
 }
 
 export function formatPct(value: number, digits = 0): string {
@@ -76,12 +81,15 @@ export function trendArrow(value: number): string {
 }
 
 export function relativeTime(iso: string, now = Date.now()): string {
-  const diffMs = now - new Date(iso).getTime();
-  const mins = Math.round(diffMs / 60000);
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "recently"; // guard against a malformed timestamp
+  const diffMs = now - t;
+  const mins = Math.round(Math.abs(diffMs) / 60000);
+  const suffix = diffMs >= 0 ? "ago" : "from now";
   if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60) return `${mins}m ${suffix}`;
   const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return `${hours}h ${suffix}`;
   const days = Math.round(hours / 24);
-  return `${days}d ago`;
+  return `${days}d ${suffix}`;
 }

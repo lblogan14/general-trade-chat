@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Feedback, FeedbackInput, Recommendation, RecommendationRun } from "@gtas/shared";
-import { desc, eq, inArray } from "drizzle-orm";
+import { asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "./db.js";
 import {
   feedback as feedbackTable,
@@ -75,6 +75,7 @@ export async function listRuns(limit = 20): Promise<RecommendationRun[]> {
   const runRows = await db.select().from(runsTable).orderBy(desc(runsTable.createdAt)).limit(limit);
   if (runRows.length === 0) return [];
 
+  // Deterministic recommendation order — without it the UI churns per request.
   const recRows = await db
     .select()
     .from(recsTable)
@@ -83,7 +84,8 @@ export async function listRuns(limit = 20): Promise<RecommendationRun[]> {
         recsTable.runId,
         runRows.map((r) => r.id),
       ),
-    );
+    )
+    .orderBy(asc(recsTable.symbol));
 
   const byRun = new Map<string, RecommendationRow[]>();
   for (const rec of recRows) {
@@ -99,7 +101,11 @@ export async function getRun(id: string): Promise<RecommendationRun | null> {
   const db = getDb();
   const [run] = await db.select().from(runsTable).where(eq(runsTable.id, id));
   if (!run) return null;
-  const recs = await db.select().from(recsTable).where(eq(recsTable.runId, id));
+  const recs = await db
+    .select()
+    .from(recsTable)
+    .where(eq(recsTable.runId, id))
+    .orderBy(asc(recsTable.symbol));
   return rowToRun(run, recs);
 }
 

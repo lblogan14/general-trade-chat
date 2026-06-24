@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { POOL_EPOCH } from "@gtas/shared";
+import { beforeEach, describe, expect, it } from "vitest";
+import { resetPoolMemory } from "../persistence/pool-repo.js";
 import { createApp } from "./app.js";
 
 describe("api app", () => {
@@ -30,12 +32,18 @@ describe("api app", () => {
     expect(res.status).toBe(400);
   });
 
-  it("GET /api/pool fails soft to an empty pool with no DB", async () => {
-    const res = await app.request("/api/pool");
+  it("GET /api/runs fails soft to an empty page with no DB", async () => {
+    const res = await app.request("/api/runs");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { pinned: unknown[]; fields: unknown[] };
-    expect(Array.isArray(body.pinned)).toBe(true);
-    expect(Array.isArray(body.fields)).toBe(true);
+    const body = (await res.json()) as { runs: unknown[] };
+    expect(body.runs).toEqual([]);
+  });
+
+  it("POST /api/runs accepts an empty body (scope falls back to the pool)", async () => {
+    const res = await app.request("/api/runs", { method: "POST" });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { scope: { symbols: string[] } };
+    expect(body.scope.symbols.length).toBeGreaterThan(0);
   });
 
   it("PUT /api/pool rejects an out-of-range maxSymbols", async () => {
@@ -52,5 +60,45 @@ describe("api app", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { series: { symbol: string }[] };
     expect(body.series.map((s) => s.symbol).sort()).toEqual(["FAKE", "TEST"]);
+  });
+
+  describe("pool round trip without a database", () => {
+    beforeEach(() => resetPoolMemory());
+
+    it("GET /api/pool with nothing saved returns the epoch-stamped empty pool", async () => {
+      const res = await app.request("/api/pool");
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        pinned: unknown[];
+        updatedAt: string;
+        persisted: boolean;
+      };
+      expect(body.pinned).toEqual([]);
+      // The fabricated stamp must never look "newer" than a client's edits.
+      expect(body.updatedAt).toBe(POOL_EPOCH);
+      expect(body.persisted).toBe(false);
+    });
+
+    it("PUT /api/pool keeps the edit readable and reports persisted=false", async () => {
+      const put = await app.request("/api/pool", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pinned: [{ symbol: "AAPL", assetClass: "equity" }] }),
+      });
+      expect(put.status).toBe(200);
+      const saved = (await put.json()) as {
+        pinned: { symbol: string }[];
+        persisted: boolean;
+      };
+      expect(saved.pinned.map((p) => p.symbol)).toEqual(["AAPL"]);
+      expect(saved.persisted).toBe(false);
+
+      // Regression: a follow-up read must not come back blank (the saved pool
+      // is served from process memory while the DB is unreachable).
+      const get = await app.request("/api/pool");
+      const pool = (await get.json()) as { pinned: { symbol: string }[]; persisted: boolean };
+      expect(pool.pinned.map((p) => p.symbol)).toEqual(["AAPL"]);
+      expect(pool.persisted).toBe(false);
+    });
   });
 });
