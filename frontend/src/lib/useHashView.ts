@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NAV, type ViewId } from "../components/layout/Sidebar";
 
 const IDS = NAV.map((n) => n.id) as string[];
@@ -23,10 +23,11 @@ export function useHashView(): [ViewId, (v: ViewId) => void] {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  const navigate = (v: ViewId) => {
+  // Stable identity so consumers can safely list it in effect dependencies.
+  const navigate = useCallback((v: ViewId) => {
     if (window.location.hash.replace(/^#\/?/, "") === v) setView(v);
     else window.location.hash = v; // fires hashchange → setView
-  };
+  }, []);
 
   return [view, navigate];
 }

@@ -45,6 +45,13 @@ export function NewsFeed({ news, now = Date.now() }: { news: NewsItem[]; now?: n
         </div>
       }
     >
+      {items.length === 0 && (
+        <p className="py-6 text-center text-sm text-fg-subtle">
+          {news.length === 0
+            ? "No news or social items collected yet — run the swarm to gather sources."
+            : `No ${filter} items in this batch — try another filter.`}
+        </p>
+      )}
       <ul className="space-y-2">
         {items.map((n) => (
           <li

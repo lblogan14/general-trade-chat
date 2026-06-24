@@ -23,7 +23,13 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   logger.info("api.shutdown", { signal });
   scheduledTask?.stop();
-  server.close();
+  // Wait for in-flight requests to finish before draining the DB pool.
+  await new Promise<void>((resolve) => {
+    server.close((err) => {
+      if (err) logger.warn("api.shutdown.server_close_failed", { error: String(err) });
+      resolve();
+    });
+  });
   try {
     await closePool();
   } catch (err) {

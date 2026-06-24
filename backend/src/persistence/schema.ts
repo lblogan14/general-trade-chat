@@ -34,34 +34,42 @@ export const runs = pgTable(
 );
 
 /** One synthesized recommendation (per symbol) belonging to a run. */
-export const recommendations = pgTable("recommendations", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  runId: uuid("run_id")
-    .notNull()
-    .references(() => runs.id, { onDelete: "cascade" }),
-  symbol: text("symbol").notNull(),
-  action: text("action").notNull(),
-  conviction: real("conviction").notNull(),
-  summary: text("summary").notNull(),
-  keyDrivers: jsonb("key_drivers").$type<string[]>().notNull().default([]),
-  risks: jsonb("risks").$type<string[]>().notNull().default([]),
-  timeHorizon: text("time_horizon").notNull(),
-  agentAgreement: text("agent_agreement").notNull(),
-  signals: jsonb("signals").$type<AgentSignal[]>().notNull().default([]),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const recommendations = pgTable(
+  "recommendations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    symbol: text("symbol").notNull(),
+    action: text("action").notNull(),
+    conviction: real("conviction").notNull(),
+    summary: text("summary").notNull(),
+    keyDrivers: jsonb("key_drivers").$type<string[]>().notNull().default([]),
+    risks: jsonb("risks").$type<string[]>().notNull().default([]),
+    timeHorizon: text("time_horizon").notNull(),
+    agentAgreement: text("agent_agreement").notNull(),
+    signals: jsonb("signals").$type<AgentSignal[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("recommendations_run_id_idx").on(table.runId)],
+);
 
 /** User feedback on a recommendation — the human half of the feedback loop. */
-export const feedback = pgTable("feedback", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  runId: uuid("run_id")
-    .notNull()
-    .references(() => runs.id, { onDelete: "cascade" }),
-  symbol: text("symbol").notNull(),
-  rating: text("rating").notNull(),
-  comment: text("comment"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const feedback = pgTable(
+  "feedback",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    symbol: text("symbol").notNull(),
+    rating: text("rating").notNull(),
+    comment: text("comment"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("feedback_run_id_idx").on(table.runId)],
+);
 
 /**
  * The user preference pool. A single global row (this is a single-user app);
@@ -99,6 +107,5 @@ export const candles = pgTable(
 
 export type RunRow = typeof runs.$inferSelect;
 export type RecommendationRow = typeof recommendations.$inferSelect;
-export type FeedbackRow = typeof feedback.$inferSelect;
 export type PoolRow = typeof pool.$inferSelect;
 export type CandleRow = typeof candles.$inferSelect;

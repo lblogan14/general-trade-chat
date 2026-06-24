@@ -5,6 +5,8 @@ interface Props {
   scope: Scope;
   generatedAt: string;
   agentMode: "stub" | "live";
+  /** Whether the rendered recommendations are a real run or fabricated demo data. */
+  dataSource: "live" | "mock";
   isRunning: boolean;
   onRun: () => void;
   onStartTour: () => void;
@@ -16,6 +18,7 @@ export function TopBar({
   scope,
   generatedAt,
   agentMode,
+  dataSource,
   isRunning,
   onRun,
   onStartTour,
@@ -43,8 +46,16 @@ export function TopBar({
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-gain" /> as of {asOf}
               </span>
               <span aria-hidden>·</span>
-              <span className="rounded bg-raised/70 px-1.5 py-0.5 font-mono">
-                {agentMode === "stub" ? "demo data" : "live"}
+              {/* "live" only when the backend runs real agents AND the content
+                  on screen is a real run — never label mock data as live. */}
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono ${
+                  agentMode === "live" && dataSource === "live"
+                    ? "bg-raised/70"
+                    : "bg-warn/15 text-warn ring-1 ring-warn/30"
+                }`}
+              >
+                {agentMode === "live" && dataSource === "live" ? "live" : "demo data"}
               </span>
               <span aria-hidden>·</span>
               <span className="flex flex-wrap gap-1">

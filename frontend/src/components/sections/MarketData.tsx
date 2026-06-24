@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api } from "../../lib/api";
 import { formatPct } from "../../lib/format";
 import { sectionHelp } from "../../lib/help";
+import { usePool } from "../../lib/usePool";
 import { PriceChart } from "../charts/PriceChart";
 import { Panel } from "../ui/Panel";
 
@@ -32,13 +33,17 @@ function poolSymbols(pool: Pool | undefined): string[] {
 
 export function MarketData() {
   const [range, setRange] = useState<CandleRange>("3m");
-  const poolQuery = useQuery({ queryKey: ["pool"], queryFn: api.getPool, retry: false });
+  const poolQuery = usePool();
   const symbols = poolSymbols(poolQuery.data);
 
   const candlesQuery = useQuery({
     queryKey: ["candles", symbols, range],
     queryFn: () => api.getCandles(symbols, range),
     enabled: symbols.length > 0,
+    // Daily candles barely change intraday, and the upstream free tier is tightly
+    // rate-limited — cache so re-selecting a previously viewed range within a
+    // session is served from cache rather than re-hitting the network.
+    staleTime: 10 * 60_000,
   });
 
   const anySynthetic = candlesQuery.data?.series.some((s) => s.source === "synthetic");
@@ -67,13 +72,23 @@ export function MarketData() {
         </div>
       }
     >
-      {symbols.length === 0 ? (
+      {poolQuery.isLoading ? (
+        <p className="py-6 text-center text-sm text-fg-subtle">Loading your watchlist…</p>
+      ) : poolQuery.isError ? (
+        <p className="py-6 text-center text-sm text-loss">
+          Couldn't load your watchlist — is the backend running?
+        </p>
+      ) : symbols.length === 0 ? (
         <p className="py-6 text-center text-sm text-fg-subtle">
           No symbols yet. Add pinned tickers or approve discovered ones in the{" "}
           <span className="font-semibold text-fg">Watchlist</span> to chart them here.
         </p>
       ) : candlesQuery.isLoading ? (
         <p className="py-6 text-center text-sm text-fg-subtle">Loading price history…</p>
+      ) : candlesQuery.isError ? (
+        <p className="py-6 text-center text-sm text-loss">
+          Couldn't load price history. Try switching the range or refreshing.
+        </p>
       ) : (
         <>
           {anySynthetic && (

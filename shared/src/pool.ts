@@ -92,6 +92,13 @@ export const DEFAULT_MAX_SYMBOLS = 15;
 
 const maxSymbolsField = z.number().int().min(1).max(POOL_MAX_SYMBOLS_LIMIT);
 
+/**
+ * Sentinel `updatedAt` for a pool that has never been saved. A real edit always
+ * carries a current stamp, so clients can tell "no data yet" apart from "newer
+ * state" (a fabricated fresh stamp must never outrank the user's local edits).
+ */
+export const POOL_EPOCH = "1970-01-01T00:00:00.000Z";
+
 /** The full persisted pool (a single global record for this single-user app). */
 export const poolSchema = z.object({
   pinned: z.array(pinnedSymbolSchema).max(50).default([]),
@@ -102,6 +109,16 @@ export const poolSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 export type Pool = z.infer<typeof poolSchema>;
+
+/**
+ * Response shape for every `/api/pool*` route: the pool plus whether it is
+ * durably stored. `persisted: false` means the database was unreachable and the
+ * value lives only in server memory — the UI must warn instead of saying "Saved".
+ */
+export const poolResponseSchema = poolSchema.extend({
+  persisted: z.boolean(),
+});
+export type PoolResponse = z.infer<typeof poolResponseSchema>;
 
 /** PUT /api/pool body — replaces the curated halves; never touches `discovered`. */
 export const poolUpdateInputSchema = z.object({

@@ -1,4 +1,4 @@
-import type { AgentKind, AgentSignal, Direction, Scope } from "@gtas/shared";
+import type { AgentKind, AgentSignal, Scope } from "@gtas/shared";
 import { z } from "zod";
 
 /** Everything an agent needs to analyze a single symbol on a run. */
@@ -38,5 +38,3 @@ export const signalCoreSchema = z.object({
     .default([]),
 });
 export type SignalCore = z.infer<typeof signalCoreSchema>;
-
-export type { AgentKind, AgentSignal, Direction };

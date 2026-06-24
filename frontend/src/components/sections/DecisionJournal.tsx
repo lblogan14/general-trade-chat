@@ -1,8 +1,15 @@
 import type { DecisionEntry } from "@gtas/shared";
 import { actionStyle, formatCurrency, relativeTime } from "../../lib/format";
 import { sectionHelp } from "../../lib/help";
+import { SEMANTIC } from "../../lib/palette";
 import { DeltaBadge, Pill, StatusBadge } from "../ui/Badges";
 import { Panel } from "../ui/Panel";
+
+/** Timeline dot color by decision status, from the shared semantic palette. */
+const STATUS_DOT: Record<string, string> = {
+  open: SEMANTIC.info,
+  closed: SEMANTIC.fgSubtle,
+};
 
 export function DecisionJournal({
   decisions,
@@ -25,10 +32,7 @@ export function DecisionJournal({
           <li key={d.id} className="relative">
             <span
               className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-canvas"
-              style={{
-                background:
-                  d.status === "closed" ? "#94a3b8" : d.status === "open" ? "#38bdf8" : "#6b7490",
-              }}
+              style={{ background: STATUS_DOT[d.status] ?? SEMANTIC.edge }}
               aria-hidden
             />
             <div className="rounded-xl border border-edge/60 bg-canvas/40 p-3">

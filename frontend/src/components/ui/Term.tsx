@@ -43,6 +43,9 @@ export function Term({ id, children }: { id: string; children?: ReactNode }) {
               }
               close();
               window.location.hash = "learn";
+              // Already on #learn → no hashchange, Learn stays mounted and its
+              // mount-time storage read never runs. Nudge it directly.
+              window.dispatchEvent(new CustomEvent("gtas:learn-term", { detail: entry.id }));
             }}
             className="mt-2 inline-block text-xs font-semibold text-info hover:underline"
           >

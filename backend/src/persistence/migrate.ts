@@ -65,7 +65,9 @@ CREATE TABLE IF NOT EXISTS candles (
 CREATE INDEX IF NOT EXISTS recommendations_run_id_idx ON recommendations(run_id);
 CREATE INDEX IF NOT EXISTS feedback_run_id_idx ON feedback(run_id);
 CREATE INDEX IF NOT EXISTS runs_created_at_idx ON runs(created_at DESC);
-CREATE INDEX IF NOT EXISTS candles_symbol_date_idx ON candles(symbol, date DESC);
+-- The composite PK (symbol, date) already serves per-symbol date scans; drop
+-- the redundant index if an earlier bootstrap created it.
+DROP INDEX IF EXISTS candles_symbol_date_idx;
 `;
 
 async function main(): Promise<void> {
@@ -73,12 +75,13 @@ async function main(): Promise<void> {
   logger.info("migrate.start");
   await pool.query(DDL);
 
-  // Set up LangGraph checkpoint tables in the same database.
-  const { getCheckpointer } = await import("./checkpointer.js");
+  // Set up LangGraph checkpoint tables in the same database, then release the
+  // saver's own pg pool so this one-shot script actually exits.
+  const { getCheckpointer, closeCheckpointer } = await import("./checkpointer.js");
   await getCheckpointer();
+  await closeCheckpointer();
 
   logger.info("migrate.complete");
-  await closePool();
 }
 
 main()

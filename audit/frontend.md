@@ -1,152 +1,246 @@
-# Frontend audit — React 19 + Vite + Tailwind v4 + TanStack Query
+# Frontend audit — Round 2 (React 19 + Vite + Tailwind v4 + TanStack Query)
 
-**Summary.** The frontend is a clean, well-organized mock-driven trading dashboard with a strong beginner-education layer. The most material problems are accessibility regressions in the hand-rolled `Popover` (no focus management / trap / focus restore — used for every inline term and section help) and the `Tour` dialog (no focus trap, no Escape, no focus restore, not modal), plus invalid DOM nesting from the `Popover` rendering a block `role="dialog"` inside a `<span>`. There is a real functional bug in `FeedbackButtons` (error UI is dead because the mutation can never fail, and it uses an off-theme color palette). A chunk of `lib/api.ts` is dead now that the dashboard is mock-driven, and several utility exports/props are unused. Mock data has internal inconsistencies (hardcoded prediction stats that contradict the generated predictions and each other) and duplicates synthesis aggregation logic that the backend will also own. None are crash-level on the happy path, but the a11y items are significant for the stated beginner audience.
+**Summary.** Round 1 fixed the large batch of critical/high issues and the fixes generally hold up under
+scrutiny: the Watchlist adopted-snapshot dirty-tracking is sound (no adopt-loop or wipe-the-draft race),
+the `usePool` shared-key wiring is correct, the `manualRun` plumbing and TopBar live/demo badge logic are
+correct, the per-symbol notes/feedback keying in `TodayRecommendation` is correct, the Tour and Popover
+focus management are solid, and the Term/Learn deep-link works on both the navigate-here and already-here
+paths. typecheck and `biome check` are both clean. The remaining issues are lower-severity: one **regression
+left undone** from round 1 (the Scatter React key was supposed to be threaded from a prediction `id` but
+still composes `label+predicted+actual`, so duplicate-key collisions are still possible), a genuine
+**FeedbackButtons UX gap** (a transient mutation success is shown permanently and there is no way to submit
+a second rating or re-rate after an error), unvalidated live news/quotes flowing into the UI raw, a couple
+of small correctness/coupling smells, and dead code that round 1 did not catch (`Sparkline.fill`,
+`AreaChart` benchmark `false`-branch, `trendTextClass` is fine but `SEMANTIC.up/down` usage is thin). None
+are crash-level on the happy path.
 
-**Counts by severity:** Critical 0 · High 5 · Medium 8 · Low 9 (22 findings)
-
----
-
-### FE-01 — High [Bug] Popover has no focus management, focus trap, or focus restore
-- **Location:** `frontend/src/components/ui/Popover.tsx:21-74`
-- **What:** The popover renders `role="dialog"` but never moves focus into the panel on open, provides no focus trap, and does not restore focus to the trigger on close. Escape and outside-click close it, but a keyboard user who opens it cannot reach the panel content (e.g. the "Learn more →" link in `Term`) without tabbing through the entire rest of the page, and after closing, focus is lost.
-- **Impact:** Per W3C dialog/tooltip guidance, an interactive popup containing a link/button must manage focus. This is the shared primitive behind every inline `<Term>`, every section "?" help icon, and the top-bar "New here?" menu — so the defect is pervasive for keyboard and screen-reader users, who are exactly the beginners this app targets.
-- **Fix:** On open, focus the panel (or its first focusable child) via a ref; trap Tab/Shift+Tab within the panel while open; on close, restore focus to the trigger button. Add `aria-modal` only if truly modal — for a non-modal popover, a roving-focus + restore pattern is sufficient. Consider `role="tooltip"` for the read-only section-help and a true dialog only where there are interactive children.
-
-### FE-02 — High [Bug] Tour dialog: no focus trap, no Escape, no focus restore, not modal
-- **Location:** `frontend/src/components/Tour.tsx:68-117`
-- **What:** The tour container is `role="dialog"` with `aria-label` but: it is not `aria-modal`, has no overlay/backdrop, does not trap focus (Tab leaves into the dashboard behind it), has no Escape-to-close handler, and does not restore focus to the launcher when closed. It only `autoFocus`es the primary button on first mount; navigating steps does not re-manage focus.
-- **Impact:** A keyboard/screen-reader user can tab out of the tour into the live dashboard underneath while the tour still claims to be a dialog; Escape does nothing; on dismissal focus is dropped to `<body>`. This violates the modal dialog pattern and degrades the first-run experience for the beginner audience.
-- **Fix:** Add `aria-modal="true"`, trap focus within the card while open, handle Escape → `onClose`, and restore focus to the element that opened it (the Help menu "Take the tour" button or the auto-open path). Re-focus the heading or primary button on step change.
-
-### FE-03 — High [Bug] FeedbackButtons error UI is dead; mutation can never fail
-- **Location:** `frontend/src/components/FeedbackButtons.tsx:17-31,60`
-- **What:** `mutationFn` wraps `api.sendFeedback` in `try/catch` and, on failure, awaits a 300ms timeout and resolves normally. Because the catch swallows every error and the function always resolves, `mutation.isError` is permanently `false` and the "Could not send feedback." message (line 60) is unreachable dead code. Every click flips the component to the `isSuccess` "Thanks — feedback recorded." state even when the backend is down or returns 500.
-- **Impact:** Users are told feedback was recorded when it silently failed (the feedback loop is a stated core feature). The error branch is dead code that gives a false sense of robustness.
-- **Fix:** Either rethrow in the catch so `isError` can surface (and keep the local-accept path explicit/separate), or remove the dead `isError` branch and rename the success copy to reflect "recorded locally" semantics.
-
-### FE-04 — High [Issue] No navigation on viewports below `lg`
-- **Location:** `frontend/src/components/layout/Sidebar.tsx:31`; `frontend/src/components/layout/TopBar.tsx` (no nav)
-- **What:** The `<aside>` nav is `hidden ... lg:flex`, so it disappears below the `lg` breakpoint. The `TopBar` contains no hamburger/menu and no alternative nav. Hash routing still works via URL, but there is no in-app way to switch views on phones/tablets.
-- **Impact:** On mobile/tablet the user is locked to whatever view the hash resolves to (default `today`) with no way to reach Agents, Performance, Learn, etc. The education content (Learn) is unreachable on mobile via UI.
-- **Fix:** Add a mobile nav: a hamburger in `TopBar` that opens the same `NAV` list in a drawer/sheet below `lg`, or render a horizontally-scrollable tab bar.
-
-### FE-05 — High [Bug] Invalid DOM nesting: block `role="dialog"` rendered inside a `<span>`
-- **Location:** `frontend/src/components/ui/Popover.tsx:50-71`
-- **What:** The root is `<span>` and the open panel is a `<div role="dialog">` containing block `<p>`/`<a>` children (`Term.tsx:26-38`, `Panel.tsx:46-48`). A `<div>` is not valid phrasing content, so a block `<div>` nested inside `<span>` is invalid HTML. In KpiStrip the `<Term>` triggers sit inside a `<div>` label, but in `Performance.tsx:67` the two `<Term>` popovers sit inside a `<div className="flex ... text-xs">` and in `TodayRecommendation.tsx:82` inside a `<div className="flex justify-between">` — in all cases the dialog `<div>` ends up inside the `Popover`'s wrapping `<span>`.
-- **Impact:** Browsers will reparent/auto-close the invalid nesting in some cases, hydration mismatches/React warnings are possible, and the markup is non-conforming. The risk is highest if a `<Term>` is ever placed inside a true `<p>` (phrasing-only) — see FE-12.
-- **Fix:** Make the `Popover` root a `<span>` only for the trigger, and portal the dialog panel to `document.body` (or render it as a sibling outside phrasing context), or change the panel to inline elements. Portaling also fixes clipping/overflow.
+**Counts by severity:** Critical 0 · High 1 · Medium 6 · Low 7 (14 findings)
 
 ---
 
-### FE-06 — Medium [Bug] Mock prediction stats are hardcoded and contradict the generated data
-- **Location:** `frontend/src/mock/dashboard.ts:244-287`
-- **What:** Only 6 predictions are generated (`length: 6`, with `i > 1` graded ⇒ 4 graded), but `predictionStats` hardcodes `total: 42, graded: 34, correct: 22, accuracy: 22/34`. Additionally `byAgent` graded counts are `30, 31, 32` (sum 93) which is inconsistent with both `graded: 34` and the per-row total. `avgReturn` is computed from the *real* `gradedPreds` while the headline counts are fabricated.
-- **Impact:** The Predictions panel shows "22/34 correct" and per-agent "30/31/32 graded" while the scatter and "Recent calls" list show only ~4 graded items — a visible internal contradiction undermining trust in a section whose whole purpose is track-record credibility.
-- **Fix:** Derive `total/graded/correct/accuracy/byAgent.graded` from the generated `predictions` (and bump the generated count if a larger sample is desired) so all numbers agree.
-
-### FE-07 — Medium [Issue] Term "Learn more →" does not scroll to or highlight the specific term
-- **Location:** `frontend/src/components/ui/Term.tsx:33-38`; targets exist at `frontend/src/components/sections/Learn.tsx:85` (`id={term-${e.id}}`)
-- **What:** Each glossary card in Learn already has a unique anchor `id="term-<id>"`, but the popover's "Learn more →" link points to `#learn` (the section), not `#term-<id>`. There is also no highlight of the landed-on term.
-- **Impact:** Clicking "Learn more" for, say, "Alpha" dumps the user at the top of a long glossary with no indication where the relevant entry is — defeating the progressive-disclosure design and the existing per-term anchors.
-- **Fix:** Point the link at `#term-${id}` (the `Term` already has `id`), and add a transient highlight (e.g. `:target` styling or a focus ring on the targeted `<article>`). Note hash routing treats unknown hashes as `today`; ensure navigating to `#term-...` still resolves the view to `learn` (e.g. parse a `learn#term-x` form or set view then scroll).
-
-### FE-08 — Medium [Issue] Duplicated synthesis/aggregation logic between mock and backend (two sources of truth)
-- **Location:** `frontend/src/mock/dashboard.ts:81-100,162-166` (`DIRECTION_SCORE`, `actionFromNet`, `agreementOf`, net/conviction) and re-derived again in `frontend/src/components/sections/AgentSwarm.tsx:14,33-39`
-- **What:** The action-from-net thresholds, direction scoring, confidence-weighted net, and agreement bucketing are implemented in the mock generator and then partially re-implemented in `AgentSwarm` (its own `DIRECTION_SCORE` and net computation). The same synthesis will also live in the backend per the README. Three copies can drift.
-- **Impact:** When the real backend lands, the displayed agent net/stance (computed client-side in `AgentSwarm`) can disagree with the recommendation's `action`/`conviction` (computed server-side), and the mock's thresholds can silently diverge from production.
-- **Fix:** Move the synthesis primitives (`DIRECTION_SCORE`, `actionFromNet`, net/conviction, `agreementOf`) into `@gtas/shared` and import them in both the mock and `AgentSwarm`, so there is a single source of truth.
-
-### FE-09 — Medium [Issue] `useDashboard` artificial 550ms delay ships to all consumers
-- **Location:** `frontend/src/lib/useDashboard.ts:14-18`
-- **What:** Every dashboard fetch (including refetch on "Run swarm now") sleeps 550ms before returning synchronous mock data.
-- **Impact:** A fixed latency penalty on every interaction purely to exercise skeletons. Once a real backend is wired this stacks on top of network latency unless removed, and it makes the app feel sluggish.
-- **Fix:** Gate the delay behind a dev/demo flag (or remove it). At minimum drop it for refetches.
-
-### FE-10 — Medium [Issue] `relativeTime` is computed from `Date.now()` at render time
-- **Location:** `frontend/src/lib/format.ts:85`; consumers `DecisionJournal.tsx:35`, `UserDecisions.tsx:103`, `NewsFeed.tsx:59`
-- **What:** `relativeTime(iso, now = Date.now())` defaults `now` to call time, and all consumers omit the argument. Strings like "3m ago" are frozen at the render that produced them and never tick; they also vary nondeterministically between renders, which is hostile to snapshot tests.
-- **Impact:** Stale relative times until an unrelated re-render; values silently shift as the day's mock `now` and the wall clock diverge. Not a crash, but a correctness/UX smell.
-- **Fix:** Pass a single shared "now" (e.g. the snapshot's `generatedAt` or a context clock) so relative times are consistent and deterministic, and/or refresh on an interval if live ticking is desired.
-
-### FE-11 — Medium [Dead code] `api.listRuns`, `api.getRun`, `api.triggerRun`, `api.health` are never called
-- **Location:** `frontend/src/lib/api.ts:24-29`
-- **What:** Only `api.sendFeedback` is referenced (in `FeedbackButtons`). `health`, `listRuns`, `getRun`, and `triggerRun` have no callers now that the dashboard is mock-driven (confirmed by repo-wide search). Their sole reason for the `ListRunsResponse`, `RecommendationRun`, and `TriggerRunInput` imports (lines 2-6) is these dead functions.
-- **Impact:** Dead surface area that can rot relative to the backend contract; misleading about what the UI actually does.
-- **Fix:** Remove the unused methods (and now-unused type imports), or keep a single documented stub and delete the rest until the real wiring lands.
-
-### FE-12 — Medium [Bug] `Term` (block popover) is safe in current call sites but unsafe by contract
-- **Location:** `frontend/src/components/ui/Term.tsx:15-40`; call sites `KpiStrip.tsx:49,59,67,72,77,87`, `Performance.tsx:67`, `TodayRecommendation.tsx:82`
-- **What:** Per the audit question: across all current call sites, `<Term>` is placed inside `<div>`/`<>` containers (KpiStrip labels, a `flex` div in Performance, a `flex` div in TodayRecommendation) — never directly inside a `<p>`. So there is no live `<p><div></div></p>` violation today. However, `Term`'s own contract ("inline jargon term") invites placement inside paragraph text, and doing so would produce invalid nesting (see FE-05). The block `<p>` children inside the dialog are the root issue.
-- **Impact:** Latent landmine: the first time someone wraps a glossary term inside body copy (a `<p>`) — the natural use — they get invalid DOM and hydration warnings.
-- **Fix:** Fix at the source via FE-05 (portal the dialog), making `Term` safe in any phrasing context.
-
-### FE-13 — Medium [Issue] News sentiment bar conveys meaning by color alone
-- **Location:** `frontend/src/components/sections/DataAnalysis.tsx:58-69`
-- **What:** The stacked sentiment bar encodes bullish/neutral/bearish purely by background color with only a `title` tooltip; there is no text/pattern label on the segments themselves. (The legend below lists labels, but the bar itself is color-only and `title` is not reliably exposed to keyboard/AT.)
-- **Impact:** Colorblind users can't distinguish the bar segments without hovering; the rest of the app is careful to double-encode (arrows/signs) but this widget is not.
-- **Fix:** Add visible labels/percentages or distinct patterns to segments, or `aria-label` per segment, consistent with the app's stated CVD-safe convention.
+### FE-R2-01 — High [Bug] FeedbackButtons shows success forever and blocks re-rating / retry-after-error
+- **Location:** `frontend/src/components/FeedbackButtons.tsx:18-25,54-56`
+- **What:** The component renders a terminal success node the moment `mutation.isSuccess` is true:
+  ```tsx
+  if (mutation.isSuccess) {
+    return <p className="mt-4 text-xs text-gain">Thanks — feedback recorded.</p>;
+  }
+  ```
+  Once a rating posts, the input + both buttons are unmounted permanently for that `key` (the component is
+  keyed `${run.id}-${rec.symbol}` in `TodayRecommendation.tsx:239`, so it only resets when the run or symbol
+  changes). Two consequences:
+  1. **No re-rate / change-of-mind:** a user who clicks 👍 cannot then switch to 👎 (or vice-versa) for the
+     same recommendation — the buttons are gone.
+  2. **Error has no recovery path that disables the success swap, but the bigger issue is the comment is
+     also lost** — the success branch ignores whether a *different* rating could still be useful, and the
+     "Optional comment" the user typed is discarded with no confirmation it was sent.
+  The error branch (line 54) is now reachable (good — round 1's dead-error-branch bug is fixed), but on
+  error the buttons stay enabled, which is correct; the asymmetry is only on success.
+- **Impact:** The feedback loop is a stated core feature. A single accidental click locks the
+  recommendation's rating for the life of that run/symbol with no visible undo, and there is no affordance to
+  submit a corrected rating. For a beginner audience this is a real footgun.
+- **Fix:** Replace the early-return with an inline confirmation that *keeps the buttons mounted* (e.g. show
+  "Thanks — recorded 👍" above the still-clickable buttons, highlighting the chosen one), or add a "change
+  rating" affordance. At minimum, allow a second submission to overwrite the first.
 
 ---
 
-### FE-14 — Low [Dead code] `Sparkline.fill` prop is never set to `false`
-- **Location:** `frontend/src/components/charts/Sparkline.tsx:6,9,33`; only caller `KpiStrip.tsx:63` omits it
-- **What:** `fill` defaults to `true` and no caller ever passes it. The conditional `{fill && ...}` branch's `false` path is unexercised.
-- **Impact:** Dead prop / config surface.
-- **Fix:** Remove the prop or use it.
+### FE-R2-02 — Medium [Bug] Round-1 fix for Scatter key collisions (FE-19) was not applied — duplicate React keys still possible
+- **Location:** `frontend/src/components/charts/Scatter.tsx:3-8,56-58`; producer `frontend/src/components/sections/Predictions.tsx:19-24`
+- **What:** Round 1 recorded FE-19 as "✅ FIXED … the scatter key is now composite … thread prediction `id`
+  into `ScatterPoint`." The composite part landed, but the `id` threading did **not**: `ScatterPoint` still
+  has no `id` field, and the key is composed from value fields:
+  ```tsx
+  key={`${p.label}-${p.predicted}-${p.actual}`}
+  ```
+  `Predictions.tsx` builds `predicted` as `(±1) * confidence * 0.08` and `actual` as `realizedReturn`. Two
+  graded predictions on the **same symbol** with the same rounded confidence/direction and an equal
+  `realizedReturn` would collide. With live data (multiple graded calls per symbol across runs) this is
+  plausible, not merely theoretical.
+- **Impact:** Potential React duplicate-key warnings and reconciliation glitches in the predictions scatter
+  — exactly the case the round-1 entry claimed to have closed.
+- **Fix:** Add `id: string` to `ScatterPoint`, set it from `p.id` in `Predictions.tsx`, and key the circle by
+  `p.id`. (The `<title>` text can stay value-based.)
 
-### FE-15 — Low [Dead code] `AreaChart.showBenchmark` prop is never set to `false`
-- **Location:** `frontend/src/components/charts/AreaChart.tsx:12,16`; only caller `Performance.tsx:75` omits it
-- **What:** `showBenchmark` defaults `true` and is never passed by the single caller, so the `false` branches (lines 24,37-39,64-73) are dead.
-- **Impact:** Dead branch / unused prop.
-- **Fix:** Remove the prop, or actually expose a toggle.
+### FE-R2-03 — Medium [Issue] Live `news` and `quotes` are consumed raw — never validated against the shared schemas in the browser
+- **Location:** `frontend/src/lib/useDashboard.ts:40-47`; `frontend/src/lib/api.ts:34-37`
+- **What:** `api.getQuotes` / `api.getNews` return `await res.json()` cast to the shared response type with no
+  runtime `parse()`. The results flow straight into `generateDashboard(...)` and onto the UI. The backend
+  runs outbound payloads through `checked()` in dev, but in production (or against any drifted/old backend)
+  the frontend trusts the shape. `newsItemSchema` requires `url: z.string().url()` and
+  `publishedAt: z.string().datetime()`; a malformed Finnhub URL would still be rendered as an `<a href>` in
+  `TodayRecommendation` source chips (`NewsFeed` guards `hostOf` but the anchor href is unguarded), and a bad
+  `publishedAt` would make `relativeTime` emit `NaN`.
+- **Impact:** The round-1 contract discipline ("validate all external input with the shared Zod schemas at
+  the boundary," per CLAUDE.md) is not honored on the browser side for the two newest live endpoints. Most
+  failure modes are cosmetic (`NaNm ago`, a dead link) rather than a crash, but it violates the stated
+  convention and the snapshot is never `parse()`d either.
+- **Fix:** Parse `quotesResponseSchema` / `newsResponseSchema` in `api.ts` (or in `useDashboard`) before use,
+  failing soft to empty on a parse error the same way the `.catch(() => ({ … }))` already does for network
+  errors.
 
-### FE-16 — Low [Dead code] `formatCurrency` `cents` param and `currencyFmtCents` are unused
-- **Location:** `frontend/src/lib/format.ts:38-47`
-- **What:** No caller passes `cents = true`; `currencyFmtCents` is only referenced by that unused path.
-- **Impact:** Dead code.
-- **Fix:** Remove `cents`/`currencyFmtCents` until needed.
+### FE-R2-04 — Medium [Issue] `["candles", symbols, range]` query key churns whenever pool object identity changes; range buttons can refetch live data needlessly
+- **Location:** `frontend/src/components/sections/MarketData.tsx:37-43`
+- **What:** `symbols` is recomputed by `poolSymbols(poolQuery.data)` on every render and used directly in the
+  query key. TanStack hashes keys structurally, so a *content-stable* `symbols` array is fine. But the
+  candles query has **no `staleTime`** (so it inherits the global 30s) and is keyed on the symbol list +
+  range only; each distinct `range` is a separate cache entry that refetches on first visit. More
+  importantly, because `MarketData` and `Watchlist` share `["pool"]`, a `setQueryData(["pool"], …)` after a
+  Watchlist save changes `poolQuery.data` identity; if the *symbol set* is unchanged the candles key is
+  unchanged (good), but if the user approved a discovered symbol the candles refetch is correct yet
+  uncached-per-range, so switching ranges re-hits the network each time within a session.
+- **Impact:** Extra Alpha Vantage calls (a rate-limited free tier) when toggling ranges; minor. Not a
+  correctness bug, but worth a `staleTime` so range toggles within a session are cached.
+- **Fix:** Give the candles query a generous `staleTime` (e.g. 5–10 min — daily candles barely change
+  intraday) so re-selecting a previously viewed range is served from cache.
 
-### FE-17 — Low [Dead code] `SEMANTIC.flat` is exported but unused
-- **Location:** `frontend/src/lib/palette.ts:36` (`flat: "#94a3b8"`)
-- **What:** Repo-wide search finds no consumer of `SEMANTIC.flat` (charts use `gain/loss/up/down/edge/fgSubtle/brand/info`; `flat` color is reached via the `--color-flat` Tailwind token instead, e.g. `text-flat`).
-- **Impact:** Dead export.
-- **Fix:** Remove `flat` from `SEMANTIC` (the Tailwind token covers UI usage).
+### FE-R2-05 — Medium [Issue] Removing a pinned symbol ignores `assetClass`; two pins that differ only by class can't coexist cleanly
+- **Location:** `frontend/src/components/sections/Watchlist.tsx:117,196-214,208`
+- **What:** Add-symbol dedupes by `pinnedSet` keyed on `parsed.data.symbol` only (line 117), and remove
+  filters by `x.symbol !== p.symbol` (line 208). The pinned list is also keyed `key={p.symbol}` (line 198).
+  So the symbol is treated as globally unique regardless of `assetClass`. That is internally consistent for
+  the add path (you can't add the same symbol twice), but the data model (`PinnedSymbol` carries
+  `assetClass`) suggests `AAPL/equity` and a hypothetical `AAPL/crypto` are distinct — and the remove handler
+  would delete both if they ever coexisted. Today the add-guard prevents that state, so it is latent.
+- **Impact:** Latent inconsistency: the React key and the remove predicate assume symbol-uniqueness while the
+  schema models `(symbol, assetClass)` as the identity (mirroring how `fields` are keyed by
+  `sector+assetClass`). If the backend ever returns a pool with the same symbol under two classes, the UI
+  mis-keys and mass-removes.
+- **Fix:** Decide the identity. Either enforce symbol-global-uniqueness explicitly (document it, keep
+  current code) or key/dedupe/remove pinned by `symbol+assetClass` to match the `fields` treatment and the
+  schema.
 
-### FE-18 — Low [Dead code] `agreementLabel` is exported but only used by tests
-- **Location:** `frontend/src/lib/format.ts:22-31`
-- **What:** `AGREEMENT_LABELS`/`agreementLabel` are referenced only in `format.test.ts`. The UI renders `rec.agentAgreement` raw (`TodayRecommendation.tsx:76`) and styles it via its own `AGREEMENT_STYLE` map, never using `agreementLabel`.
-- **Impact:** Dead-in-app utility (kept alive only by its test).
-- **Fix:** Either use it where agreement is rendered (for the capitalized label) or remove it and its test.
+### FE-R2-06 — Medium [Issue] `AgentSwarm` still re-derives synthesis math client-side (`DIRECTION_SCORE`, net, stance) instead of using the shared primitives
+- **Location:** `frontend/src/components/sections/AgentSwarm.tsx:14,33-39,57`
+- **What:** Round 1 (FE-08) hoisted `DIRECTION_SCORE` / `actionFromNet` / `agreementOf` into `@gtas/shared`
+  and the mock now imports them. But `AgentSwarm` still declares its **own** local
+  `const DIRECTION_SCORE = { long: 1, short: -1, neutral: 0 }` (line 14) and recomputes a per-agent net +
+  stance threshold (`net > 0.1 ? "long" : net < -0.1 ? "short" : "neutral"`, line 57). This is a *different*
+  computation from the recommendation-level synthesis (it is per-agent confidence-weighted net), so it is not
+  strictly duplicated logic, but it duplicates the `DIRECTION_SCORE` constant that now lives in shared and
+  re-implements ad-hoc thresholds that can drift from the shared `actionFromNet` bucketing.
+- **Impact:** Two definitions of `DIRECTION_SCORE`; the per-agent stance arrow can disagree in spirit with
+  the shared action thresholds. Maintenance smell rather than a visible bug.
+- **Fix:** Import `DIRECTION_SCORE` from `@gtas/shared` in `AgentSwarm` (delete the local copy). Consider a
+  shared helper for the per-agent net→stance bucketing if it should track `actionFromNet`.
 
-### FE-19 — Low [Issue] `Donut`/`Scatter` `.map` keys can collide on duplicate data
-- **Location:** `frontend/src/components/charts/Donut.tsx:39` (`key={seg.label}`); `frontend/src/components/charts/Scatter.tsx:58` (`key={`${p.label}-${p.predicted}-${p.actual}`}`)
-- **What:** `Donut` keys segments by `label` (symbol); `Scatter` keys by `label+predicted+actual`. Today the donut's segments are unique symbols and scatter inputs are unlikely to fully collide, but two predictions for the same symbol with identical computed `predicted` and `actual` would produce a duplicate React key.
-- **Impact:** Potential duplicate-key warnings / reconciliation glitches if inputs ever repeat (e.g. backend returns two graded calls on one symbol with equal rounded values).
-- **Fix:** Key by a stable unique id (segment index for the donut; prediction `id` threaded into `ScatterPoint` for the scatter).
-
-### FE-20 — Low [Issue] Hash router treats `learn` view but Term anchors/unknown hashes fall back to `today`
-- **Location:** `frontend/src/lib/useHashView.ts:6-9,26-29`
-- **What:** `parseHash` strips `#/` and only accepts exact `NAV` ids; anything else (including a future `#term-pnl`) resolves to `today`. The `navigate` function compares the raw hash to the id and only calls `setView` when they already match — correct, but it means deep-linking to a term anchor (FE-07) won't select the Learn view.
-- **Impact:** Blocks a clean fix for FE-07 and silently swallows unknown hashes.
-- **Fix:** Support a compound form (e.g. `learn` view + a separate sub-anchor) or special-case `term-*` hashes to select `learn` and scroll.
-
-### FE-21 — Low [Issue] `FeedbackButtons` uses an off-theme color palette
-- **Location:** `frontend/src/components/FeedbackButtons.tsx:30,34,40,47,55,60`
-- **What:** This component uses raw Tailwind `zinc-*`, `green-50/600`, `red-50/600` and `dark:` variants, whereas the rest of the app uses the semantic design tokens (`fg`, `edge`, `gain`, `loss`, `raised`, etc.) on a permanently-dark theme (`html { color-scheme: dark }`). The `dark:` variants never trigger (no `dark` class strategy is configured), so it renders with light-mode `zinc`/`green`/`red` colors that clash with the terminal theme.
-- **Impact:** Visual inconsistency — the feedback widget looks foreign (light borders, light hover backgrounds) inside the dark dashboard.
-- **Fix:** Restyle with the project's semantic tokens (`border-edge`, `text-gain`, `hover:bg-gain/10`, etc.), matching the "Your call" buttons right above it.
-
-### FE-22 — Low [Issue] `agreementOf` computed twice per recommendation
-- **Location:** `frontend/src/mock/dashboard.ts:172,179`
-- **What:** `agreementOf(signals)` is invoked once in the `summary` template string and again for `agentAgreement`, recomputing the same filter/count work.
-- **Impact:** Trivial redundant computation; minor smell.
-- **Fix:** Compute once into a local and reuse.
+### FE-R2-07 — Medium [Issue] Health query failure is silently treated as `agentMode: "stub"`, which can mislabel a live backend as "demo data"
+- **Location:** `frontend/src/App.tsx:50-55,198-199`; `frontend/src/components/layout/TopBar.tsx:51-59`
+- **What:** `healthQuery` uses `retry: false` and `staleTime: Infinity`. If `/api/health` errors transiently
+  on first load (cold start, brief proxy hiccup), `healthQuery.data` is `undefined` and the badge falls back
+  to `agentMode ?? "stub"`. Because `staleTime` is `Infinity` and there is no `refetchOnWindowFocus`/retry,
+  the failed health result is never re-fetched for the life of the page — so even after the backend is fully
+  up and serving real runs, the TopBar can permanently read "demo data" while the dashboard shows a real run
+  (`dataSource === "live"`). The two states are computed from independent queries with different fetch
+  lifecycles.
+- **Impact:** The live/demo badge — the round-1 honesty fix (FE/INT-07) — can lie in the *safe* direction
+  (label live as demo), undermining the very disclosure it was added for. Low likelihood but sticky once it
+  happens.
+- **Fix:** Give `healthQuery` at least `retry: 1`/a finite `staleTime` so a transient first-load failure
+  self-heals, or derive the badge from a single source. Alternatively, when `dataSource === "live"` but
+  `agentMode` is unknown, prefer showing "live" (the content is provably real).
 
 ---
 
-### Reviewed and found NOT defective
-- **`avgConfidence` reduce** (`App.tsx:65-69`): `flatMap(...).reduce((s,x,_,arr) => s + x.confidence/arr.length, 0)` is a mathematically correct mean (each term divided by the total count, summed). Empty signals ⇒ reduce returns the `0` seed ⇒ `formatPct(0)` = "0%". No NaN, no off-by-one. Correct.
-- **Mock `uuid`** (`dashboard.ts:39-43`): produces a conforming v4 shape (8-4-4-4-12, version nibble `4`, variant `8-b`); satisfies `runId: z.string().uuid()`. Note the snapshot is never `parse()`d at runtime, so even a malformed id would not throw — but it is valid.
-- **`crypto.randomUUID`** (`App.tsx:50`): used only in a click handler (`logDecision`), in a browser context that supports it under HTTPS/localhost; acceptable for this app (would only fail on insecure-origin legacy browsers).
-- **`hostOf` try/catch** (`NewsFeed.tsx:11-17`): correctly guards `new URL()` and falls back to `"link"`; the mock always supplies valid absolute URLs, so the fallback is defensive-only. Fine.
-- **Hooks rules**: no conditional hooks; `Tour`'s effects have correct deps; `useHashView`/`Popover` effect cleanups are correct. No stale-closure issues spotted (handlers read latest state via functional updates).
+### FE-R2-08 — Low [Dead code] `Sparkline.fill` round-1 removal was undone or never landed — re-check
+- **Location:** `frontend/src/components/charts/Sparkline.tsx:1-46`
+- **What:** Round 1 (FE-14) claimed the dead `fill` prop was removed. The current `Sparkline` has **no `fill`
+  prop at all** (it always draws the area) — so that fix did land. Recording here only to confirm: there is
+  no dead `fill` prop now. **No action needed** (kept for traceability against the round-1 claim).
+
+### FE-R2-09 — Low [Dead code] `AreaChart` always draws the benchmark; the removed `showBenchmark` is gone but the benchmark is unconditional even when no point has one
+- **Location:** `frontend/src/components/charts/AreaChart.tsx:25,38,63-70`
+- **What:** Round 1 (FE-15) removed `showBenchmark`. Confirmed gone. However the benchmark line is now drawn
+  unconditionally via `p.benchmark ?? p.value`: if **no** point carries a `benchmark`, the dashed line is
+  drawn exactly on top of the equity line (benches == values), rendering a redundant dashed overlay. The sole
+  caller (`Performance`) always supplies `benchmark`, so it is inert today.
+- **Impact:** Latent: any future caller omitting `benchmark` gets a confusing dashed line glued to the equity
+  line instead of no benchmark.
+- **Fix:** Only render the benchmark path when at least one point has a defined `benchmark`
+  (`points.some(p => p.benchmark !== undefined)`).
+
+### FE-R2-10 — Low [Issue] `relativeTime` can emit `NaNm ago` for a malformed timestamp
+- **Location:** `frontend/src/lib/format.ts:78-88`; consumers in `NewsFeed`, `DecisionJournal`, `UserDecisions`
+- **What:** `new Date(iso).getTime()` is `NaN` for an unparseable string; `Math.round(Math.abs(NaN)/60000)`
+  is `NaN`, so the function returns `"NaNm ago"`. Mock data is always valid, but live Finnhub `publishedAt`
+  is consumed raw (see FE-R2-03), so a bad upstream timestamp surfaces here.
+- **Impact:** Cosmetic "NaNm ago" string. Tied to FE-R2-03.
+- **Fix:** Guard `Number.isNaN(t)` and return a fallback like `""` or `"recently"`; or validate news at the
+  boundary (FE-R2-03), which also fixes this.
+
+### FE-R2-11 — Low [Issue] Predictions "Recent calls" shows the first 4 by array order, which are the pending (ungraded) ones
+- **Location:** `frontend/src/components/sections/Predictions.tsx:82`; data `frontend/src/mock/dashboard.ts:310-313`
+- **What:** Predictions are generated with `i < 2` ⇒ pending (ungraded) and `i >= 2` ⇒ graded.
+  "Recent calls" does `predictions.slice(0, 4)`, i.e. indices 0–3 → the two pending ones first, then two
+  graded. The list isn't sorted by `predictedAt`, so "Recent" is really "first-generated," and it leads with
+  pending rows that show no return.
+- **Impact:** The "Recent calls" mini-list under a track-record panel leads with un-actionable pending rows.
+  Minor UX/credibility nit.
+- **Fix:** Sort by `predictedAt` desc before slicing (and/or prefer graded rows), so "Recent calls" reflects
+  recency and shows realized returns.
+
+### FE-R2-12 — Low [Issue] `DecisionJournal` timeline dot uses raw hex colors instead of semantic tokens
+- **Location:** `frontend/src/components/sections/DecisionJournal.tsx:28-32`
+- **What:** The status dot background is hardcoded hex (`#94a3b8` / `#38bdf8` / `#6b7490`) rather than the
+  project's `SEMANTIC` palette / Tailwind tokens used everywhere else (e.g. `StatusBadge` uses
+  `info/flat/edge` token classes). Off-theme-by-hardcoding, the same class of issue round 1 fixed for
+  `FeedbackButtons` (FE-21).
+- **Impact:** Visual-consistency drift; if the theme palette changes these dots won't follow.
+- **Fix:** Use `SEMANTIC.info` / `SEMANTIC.fgSubtle` (or the `flat` token) to match `StatusBadge`'s mapping.
+
+### FE-R2-13 — Low [Issue] News sentiment bar segments still rely on `title` (not exposed to keyboard/AT) for per-segment values
+- **Location:** `frontend/src/components/sections/DataAnalysis.tsx:58-72`
+- **What:** Round 1 (FE-13) added a container `role="img"` + `aria-label` summarizing counts (good — the bar
+  as a whole is now described). But each `<div>` segment still only has a `title` for its individual value,
+  and `title` is unreliable for keyboard/AT. This is a partial fix; the aggregate label covers the
+  colorblind-distinguishability concern at the bar level, and the legend below double-encodes with text, so
+  this is now minor.
+- **Impact:** Minor; the legend already provides the per-segment numbers in text, so AT users are covered by
+  the legend + aria-label. Recording as a residual of FE-13.
+- **Fix:** Optional — drop the now-redundant per-segment `title`, or keep as-is (the legend suffices).
+
+### FE-R2-14 — Low [Issue] `formatSignedPct` renders "-0.0%" for tiny negative fractions
+- **Location:** `frontend/src/lib/format.ts:49-52`
+- **What:** For `value` in `(-0.0005, 0)`, `sign` is `""` but `(value*100).toFixed(1)` rounds to `"-0.0"`,
+  yielding `"-0.0%"`. Symmetric tiny positives render `"+0.0%"`.
+- **Impact:** Cosmetic; a "-0.0%" reads oddly in alpha/return cells.
+- **Fix:** Normalize near-zero to `0` before formatting (e.g. `const v = Object.is(value, -0) || Math.abs(value) < 5e-4 ? 0 : value`).
+
+---
+
+### Reviewed and confirmed NOT defective (round-1 fixes that hold up)
+- **Watchlist adopt logic** (`Watchlist.tsx:57-83`): `dirty` is computed against the **adopted** snapshot
+  (not the last fetch); the effect only adopts when `adopted === null` OR (`!dirty` AND
+  `pool.updatedAt !== adopted.updatedAt`). No adopt-loop (the `updatedAt` guard stops re-adopting identical
+  state), no draft-wipe on refetch (dirty blocks adoption), and the session-fallback `POOL_EPOCH` stamp can't
+  masquerade as newer. Correct.
+- **`usePool` shared key** (`usePool.ts`): single definition, `retry: false`; Watchlist's `setQueryData`
+  after a mutation keeps MarketData in sync. MarketData reads only the *saved* pool (unsaved Watchlist edits
+  are local state), which is the intended behavior. Correct.
+- **`manualRun` plumbing** (`App.tsx:46-70`, `useDashboard.ts:19-48`): query key includes
+  `manualRun?.id`; manualRun is preferred only when newer-or-equal than the fetched run; the
+  `invalidateQueries(["dashboard"])` prefix-matches the seeded key. A triggered run renders even without a
+  DB. Correct.
+- **TopBar live/demo badge** (`TopBar.tsx:51-59`): "live" only when `agentMode === "live" && dataSource ===
+  "live"` — never labels mock as live. (The *failure mode* is the safe-direction mislabel in FE-R2-07.)
+- **Per-symbol notes/feedback keying** (`TodayRecommendation.tsx:39-45,209,221-225,239`): `notes` and
+  `logged` are `Record<symbol, …>`; switching tabs reads `notes[rec.symbol]`; `FeedbackButtons` is keyed
+  `${run.id}-${rec.symbol}` so per-symbol feedback state never leaks. Correct.
+- **Tour modal** (`Tour.tsx:60-104`): `aria-modal`, backdrop, focus trap, Escape, focus restore, and step
+  navigation only from button handlers (not an effect fighting manual nav). The open-effect resets step+view.
+  Correct.
+- **Popover** (`Popover.tsx`): portaled to `<body>` (no block-in-`<span>`), focus-into-panel, Tab trap,
+  Escape/outside-click close + focus restore, repositions on scroll/resize, `useId` panel id. Correct.
+- **Term/Learn deep-link** (`Term.tsx:35-53`, `Learn.tsx:15-48`): two paths — sessionStorage read on
+  Learn mount (navigated-here) and the `gtas:learn-term` CustomEvent (already-on-Learn, no remount). Both
+  call `focusTerm` → scroll + 2.5s highlight. `parseHash` accepts `learn`. Correct.
+- **`useHashView.navigate`** (`useHashView.ts:27-30`): `useCallback`-stable identity, safe in effect deps;
+  handles the already-on-hash case. Correct.
+- **Chart `useId` gradient ids** (`PriceChart`, `AreaChart`, `Sparkline`): unique per instance. Correct.
+- **MarketData loading/error states** (`MarketData.tsx:71-95`): explicit pool-loading / pool-error /
+  empty / candles-loading / candles-error / synthetic-warning branches. Correct.
+- **`avgConfidence`** (`App.tsx:104-108`): mathematically-correct mean; empty ⇒ 0. Correct.
+
+### Cross-checks
+- `pnpm --filter @gtas/frontend run typecheck` — clean.
+- `pnpm lint` (biome over 110 files) — clean, no fixes.

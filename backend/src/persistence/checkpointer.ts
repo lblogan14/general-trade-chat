@@ -20,3 +20,15 @@ export async function getCheckpointer(): Promise<PostgresSaver> {
   }
   return saver;
 }
+
+/**
+ * Release the saver's own pg pool (it is separate from the app pool in db.ts).
+ * Without this, one-shot scripts like `pnpm db:migrate` linger on idle
+ * connections after finishing.
+ */
+export async function closeCheckpointer(): Promise<void> {
+  if (saver) {
+    await saver.end();
+    saver = undefined;
+  }
+}

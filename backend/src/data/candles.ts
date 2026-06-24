@@ -33,44 +33,47 @@ export async function getCandleSeries(symbol: string, rangeDays: number): Promis
   const sym = symbol.trim().toUpperCase();
   const assetClass = assetClassOf(sym);
 
-  try {
-    const fetched = await lastFetchedAt(sym);
-    const fresh = fetched !== null && Date.now() - fetched.getTime() < REFRESH_TTL_MS;
-    if (fresh) {
-      const stored = await getStoredCandles(sym);
-      if (stored.length > 0) {
-        return {
-          symbol: sym,
-          assetClass,
-          source: "alpha_vantage",
-          points: trim(stored, rangeDays),
-        };
-      }
-    }
-
-    if (env.ALPHA_VANTAGE_API_KEY) {
-      const points = await fetchDaily(sym, assetClass, rangeDays);
-      if (points.length > 0) {
-        // Persist best-effort; never fail the request over a write error.
-        await upsertCandles(sym, points).catch((err) =>
-          logger.warn("candles.persist_failed", { symbol: sym, error: String(err) }),
-        );
-        return {
-          symbol: sym,
-          assetClass,
-          source: "alpha_vantage",
-          points: trim(points, rangeDays),
-        };
-      }
-    }
-
-    // Stale but no fresh data fetched — serve whatever we have stored.
-    const stored = await getStoredCandles(sym);
-    if (stored.length > 0) {
-      return { symbol: sym, assetClass, source: "alpha_vantage", points: trim(stored, rangeDays) };
-    }
-  } catch (err) {
+  // Every store access fails soft individually: a dead database must degrade to
+  // "fetch live, skip caching" — never block the provider fetch into synthetic.
+  const storeWarn = (err: unknown) => {
     logger.warn("candles.store_unavailable", { symbol: sym, error: String(err) });
+    return null;
+  };
+
+  const fetched = await lastFetchedAt(sym).catch(storeWarn);
+  const fresh = fetched != null && Date.now() - fetched.getTime() < REFRESH_TTL_MS;
+  if (fresh) {
+    const stored = (await getStoredCandles(sym).catch(storeWarn)) ?? [];
+    if (stored.length > 0) {
+      return {
+        symbol: sym,
+        assetClass,
+        source: "alpha_vantage",
+        points: trim(stored, rangeDays),
+      };
+    }
+  }
+
+  if (env.ALPHA_VANTAGE_API_KEY) {
+    const points = await fetchDaily(sym, assetClass, rangeDays);
+    if (points.length > 0) {
+      // Persist best-effort; never fail the request over a write error.
+      await upsertCandles(sym, points).catch((err) =>
+        logger.warn("candles.persist_failed", { symbol: sym, error: String(err) }),
+      );
+      return {
+        symbol: sym,
+        assetClass,
+        source: "alpha_vantage",
+        points: trim(points, rangeDays),
+      };
+    }
+  }
+
+  // Stale but no fresh data fetched — serve whatever we have stored.
+  const stored = (await getStoredCandles(sym).catch(storeWarn)) ?? [];
+  if (stored.length > 0) {
+    return { symbol: sym, assetClass, source: "alpha_vantage", points: trim(stored, rangeDays) };
   }
 
   return { symbol: sym, assetClass, source: "synthetic", points: synthSeries(sym, rangeDays) };
@@ -140,7 +143,12 @@ async function fetchDaily(
   }
 }
 
-// ---- Deterministic synthetic series (offline / stub fallback) --------------
+// ---- Synthetic series (offline / stub fallback) ----------------------------
+// OHLCV *values* are fully seeded by the symbol (stable across processes); the
+// *dates* track the calendar (anchored on today) so the offline chart shows a
+// recent window rather than stale dates. So the series is deterministic within
+// a given UTC day but its dates shift day to day — fine for a display fallback,
+// but don't key a cache or a cross-day snapshot test on it.
 
 function hashStr(s: string): number {
   let h = 2166136261;

@@ -69,7 +69,7 @@ async function createOpenAI(tier: ModelTier, temperature: number): Promise<BaseC
   const ChatOpenAI = mod.ChatOpenAI as new (cfg: unknown) => BaseChatModel;
   return new ChatOpenAI({
     apiKey: env.OPENAI_API_KEY,
-    model: tier === "deep" ? "gpt-5" : "gpt-5-mini",
+    model: tier === "deep" ? env.OPENAI_MODEL : env.OPENAI_FAST_MODEL,
     temperature,
   });
 }
@@ -79,7 +79,7 @@ async function createAnthropic(tier: ModelTier, temperature: number): Promise<Ba
   const ChatAnthropic = mod.ChatAnthropic as new (cfg: unknown) => BaseChatModel;
   return new ChatAnthropic({
     apiKey: env.ANTHROPIC_API_KEY,
-    model: tier === "deep" ? "claude-opus-4-8" : "claude-haiku-4-5-20251001",
+    model: tier === "deep" ? env.ANTHROPIC_MODEL : env.ANTHROPIC_FAST_MODEL,
     temperature,
   });
 }

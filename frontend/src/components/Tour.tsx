@@ -54,15 +54,20 @@ export function Tour({ open, onClose, onNavigate }: Props) {
   const cardRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
-  // Drive the dashboard to the step's view whenever the step changes.
+  // Reset to the first step (and its view) each time the tour opens. Step
+  // navigation happens in the button handlers, not an effect — re-renders of
+  // the parent must never snap the view back while the user explores.
   useEffect(() => {
-    if (open) onNavigate(STEPS[step]?.view ?? "today");
-  }, [open, step, onNavigate]);
+    if (open) {
+      setStep(0);
+      onNavigate(STEPS[0]?.view ?? "today");
+    }
+  }, [open, onNavigate]);
 
-  // Reset to the first step each time the tour opens.
-  useEffect(() => {
-    if (open) setStep(0);
-  }, [open]);
+  function goToStep(next: number) {
+    setStep(next);
+    onNavigate(STEPS[next]?.view ?? "today");
+  }
 
   // Modal focus management: remember focus, trap Tab, Escape to close, restore.
   useEffect(() => {
@@ -137,7 +142,7 @@ export function Tour({ open, onClose, onNavigate }: Props) {
             {step > 0 && (
               <button
                 type="button"
-                onClick={() => setStep((s) => s - 1)}
+                onClick={() => goToStep(step - 1)}
                 className="rounded-lg px-3 py-1.5 text-sm text-fg-muted hover:bg-canvas/60"
               >
                 Back
@@ -145,7 +150,7 @@ export function Tour({ open, onClose, onNavigate }: Props) {
             )}
             <button
               type="button"
-              onClick={() => (isLast ? onClose() : setStep((s) => s + 1))}
+              onClick={() => (isLast ? onClose() : goToStep(step + 1))}
               className="rounded-lg bg-gradient-to-br from-brand to-brand2 px-4 py-1.5 text-sm font-semibold text-white"
             >
               {isLast ? "Got it" : "Next"}

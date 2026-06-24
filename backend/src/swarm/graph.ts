@@ -44,5 +44,3 @@ export function buildSwarmGraph() {
 
   return workflow.compile();
 }
-
-export type SwarmGraph = ReturnType<typeof buildSwarmGraph>;

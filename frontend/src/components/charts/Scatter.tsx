@@ -1,6 +1,8 @@
 import { SEMANTIC } from "../../lib/palette";
 
 export interface ScatterPoint {
+  /** Stable unique key (e.g. the prediction id) — values can collide. */
+  id: string;
   predicted: number;
   actual: number;
   correct: boolean;
@@ -55,7 +57,7 @@ export function Scatter({ points, domain = 0.1, size = 220 }: Props) {
       />
       {points.map((p) => (
         <circle
-          key={`${p.label}-${p.predicted}-${p.actual}`}
+          key={p.id}
           cx={toX(p.predicted)}
           cy={toY(p.actual)}
           r={5}

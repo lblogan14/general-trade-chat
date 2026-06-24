@@ -1,4 +1,4 @@
-import { env, isStubMode } from "../env.js";
+import { isStubMode } from "../env.js";
 import { analyzeWithLLM, COMMON_GUARDRAILS } from "./live.js";
 import { stubSignal } from "./stub.js";
 import type { Agent } from "./types.js";
@@ -19,9 +19,12 @@ export const searchAgent: Agent = {
   async analyze(ctx) {
     if (isStubMode) return stubSignal("search", ctx);
 
-    const grounding = env.ENABLE_GOOGLE_SEARCH
-      ? "Use up-to-date web research; cite each external claim with a source URL in the evidence."
-      : "Reason from your own knowledge; flag where fresh data would change the call.";
+    // No search/grounding tool is wired yet (see header note), so never prompt
+    // for web citations — the model would fabricate URLs that the UI then
+    // presents as evidence. Re-introduce the ENABLE_GOOGLE_SEARCH branch once
+    // the Gemini grounding tool is actually attached in analyzeWithLLM.
+    const grounding =
+      "Reason from your own knowledge; flag where fresh data would change the call. Do not invent URLs or cite sources you cannot verify.";
 
     return analyzeWithLLM(
       "search",

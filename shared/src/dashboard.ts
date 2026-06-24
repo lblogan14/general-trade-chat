@@ -19,6 +19,12 @@ import { userDecisionSchema } from "./userDecision.js";
  */
 export const dashboardSnapshotSchema = z.object({
   generatedAt: z.string().datetime(),
+  /**
+   * Whether `latestRun` is a real persisted swarm run ("live") or locally
+   * fabricated demo data ("mock"). The UI must disclose mock content and
+   * disable actions that require a persisted run (e.g. feedback).
+   */
+  source: z.enum(["live", "mock"]),
   /** Top KPI strip. */
   summary: portfolioSummarySchema,
   /** Daily virtual trading capital meter. */
